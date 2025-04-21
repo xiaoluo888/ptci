@@ -22,6 +22,15 @@ mlog = get_logger()
 # 从模型文件中导入SAGE模型
 from model.model import SAGE, GCN
 
+def get_true_size(obj):
+    if isinstance(obj, torch.Tensor):
+        return obj.element_size()  * obj.nelement()   # 张量真实占用
+    elif isinstance(obj, (list, tuple, dict)):
+        return sum(get_true_size(x) for x in (obj if not isinstance(obj, dict) else obj.values()))
+    elif hasattr(obj, '__dict__'):
+        return get_true_size(obj.__dict__)
+    else:
+        return sys.getsizeof(obj)   # 其他Python对象
 
 # 创建邻居采样数据加载器，用于将图数据转换为小批次数据
 def create_sample_neighbor_dataloader(itemset, shuffle, args):
@@ -35,9 +44,7 @@ def create_sample_neighbor_dataloader(itemset, shuffle, args):
 def create_sample_layer_neighbor_dataloader(itemset, shuffle, args):
     datapipe = gb.ItemSampler(itemset, batch_size=args.batch_size, shuffle=shuffle, seed=97)
     datapipe = datapipe.copy_to(args.device, non_blocking=True)
-
     datapipe = datapipe.sample_layer_neighbor(graph, args.fanouts)
-
     datapipe = datapipe.fetch_feature(feature, node_feature_keys=["feat"])
 
     # 返回 DataLoader，用于批量加载数据
@@ -45,7 +52,8 @@ def create_sample_layer_neighbor_dataloader(itemset, shuffle, args):
 
 # 训练和验证过程的函数
 def inference(args):
-    model.load_state_dict(torch.load(args.model_path))  # 加载模型参数
+    model.load_state_dict(torch.load(args.model_path, weights_only=True))  # 安全地加载模型参数
+
 
     #开始推理
     mlog("开始推理")
@@ -122,6 +130,12 @@ if __name__ == '__main__':
     args.fanouts = [int(x) for x in args.fanouts.split(",")]
     # data = next(iter(create_sample_neighbor_dataloader(test_set, shuffle=False, args=args)))
     data = next(iter(create_sample_layer_neighbor_dataloader(test_set, shuffle=False, args=args)))
+    print("="*120)
+    print(data)
+    print(type(data))
+    size = sys.getsizeof(data)
+    print(f"True size: {get_true_size(data) / (1024**2):.2f} MB")
+    print("="*120)
 
     mfgs = data.blocks
     input_nodes = mfgs[0].srcdata[dgl.NID]
