@@ -1,0 +1,481 @@
+package com.qingji.app.service
+
+import android.animation.ValueAnimator
+import android.app.Notification
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.os.Build
+import android.os.IBinder
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.provider.Settings
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.WindowManager
+import androidx.compose.ui.platform.ComposeView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.qingji.app.App
+import com.qingji.app.R
+import com.qingji.app.data.Tx
+import com.qingji.app.parse.PayParser
+import com.qingji.app.ui.CardDraft
+import com.qingji.app.ui.ConfirmCardHost
+import com.qingji.app.ui.MainActivity
+import com.qingji.app.ui.theme.JijiTheme
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+class BubbleService : Service() {
+
+    private lateinit var wm: WindowManager
+    private var ball: BallView? = null
+    private var ballParams: WindowManager.LayoutParams? = null
+    private var cardView: ComposeView? = null
+    private var cardOwner: OverlayLifecycleOwner? = null
+
+    private var selfForeground = false
+    private var currentPkg = ""
+    private var ballShown = false
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        startAsForeground()
+        if (Settings.canDrawOverlays(this)) addBall()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        instance = null
+        removeBall()
+        dismissCard()
+        super.onDestroy()
+    }
+
+    // ------------------------------------------------------------ 前台通知
+
+    private fun startAsForeground() {
+        val open = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val n: Notification = Notification.Builder(this, App.CHANNEL_QUIET)
+            .setContentTitle("即记正在守候")
+            .setContentText("付款完成时点一下悬浮球")
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .setShowWhen(false)
+            .build()
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTI_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(NOTI_ID, n)
+            }
+        } catch (t: Throwable) {
+            stopSelf()
+        }
+    }
+
+    // ------------------------------------------------------------ 悬浮球
+
+    private fun addBall() {
+        if (ball != null) return
+        val size = dp(App.prefs.ballSizeDp)
+        val v = BallView(this)
+        val lp = WindowManager.LayoutParams(
+            size, size,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = screenWidth() - size - dp(6)
+            y = screenHeight() / 2
+        }
+        v.alpha = App.prefs.ballAlpha / 100f
+        v.visibility = if (shouldShowBall(currentPkg)) View.VISIBLE else View.GONE
+        ballShown = v.visibility == View.VISIBLE
+        v.setOnClickListener { onBallTap() }
+        try {
+            wm.addView(v, lp)
+            ball = v
+            ballParams = lp
+        } catch (t: Throwable) {
+        }
+    }
+
+    private fun removeBall() {
+        val v = ball ?: return
+        try {
+            wm.removeView(v)
+        } catch (t: Throwable) {
+        }
+        ball = null
+        ballParams = null
+    }
+
+    private fun shouldShowBall(pkg: String): Boolean {
+        if (pkg == packageName) return false
+        if (!App.prefs.onlyPayApps) return true
+        if (pkg.isEmpty()) return false
+        return App.prefs.isWatched(pkg)
+    }
+
+    private fun setBallVisible(show: Boolean) {
+        val v = ball ?: return
+        if (show == ballShown) return
+        ballShown = show
+        val target = App.prefs.ballAlpha / 100f
+        v.animate().cancel()
+        if (show) {
+            v.visibility = View.VISIBLE
+            v.alpha = 0f
+            v.animate().alpha(target).setDuration(180).start()
+        } else {
+            v.animate().alpha(0f).setDuration(140).withEndAction {
+                if (!ballShown) v.visibility = View.GONE
+            }.start()
+        }
+    }
+
+    fun handleForegroundApp(pkg: String) {
+        currentPkg = pkg
+        setBallVisible(shouldShowBall(pkg))
+    }
+
+    fun handleSelfForeground(front: Boolean) {
+        selfForeground = front
+        setBallVisible(!front && shouldShowBall(currentPkg))
+    }
+
+    // ------------------------------------------------------------ 点击识别
+
+    private fun onBallTap() {
+        ball?.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+        val svc = PayAccessibilityService.instance
+        if (svc == null) {
+            showCard(null, "")
+            return
+        }
+        val lines = svc.readScreenWithLookback()
+        val pkg = currentPkg.ifEmpty { lastKnownPackage() }
+        val res = if (lines.isEmpty()) null else PayParser.parse(lines, pkg, App.prefs)
+        showCard(res, pkg)
+    }
+
+    private fun lastKnownPackage(): String = currentPkg
+
+    // ------------------------------------------------------------ 识别卡片
+
+    private fun showCard(res: PayParser.Result?, pkg: String) {
+        dismissCard()
+        val owner = OverlayLifecycleOwner()
+        val draft = res?.let {
+            CardDraft(
+                cents = it.amountCents,
+                income = it.income,
+                merchant = it.merchant,
+                category = it.category,
+                source = it.source,
+                confidence = it.confidence,
+                time = System.currentTimeMillis(),
+                raw = it.raw
+            )
+        }
+
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM
+            y = dp(8)
+        }
+
+        val view = ComposeView(this).apply {
+            setViewTreeLifecycleOwner(owner)
+            setViewTreeViewModelStoreOwner(owner)
+            setViewTreeSavedStateRegistryOwner(owner)
+            setContent {
+                JijiTheme {
+                    ConfirmCardHost(
+                        draft = draft,
+                        countdownMs = App.prefs.countdownMs.toInt(),
+                        onCommit = { category -> commit(draft, category, pkg) },
+                        onUndo = { id -> undoSave(id) },
+                        onEdit = {
+                            dismissCard()
+                            openAppWithDraft(draft)
+                        },
+                        onManual = {
+                            dismissCard()
+                            openApp(null)
+                        },
+                        onClose = { dismissCard() }
+                    )
+                }
+            }
+        }
+
+        try {
+            wm.addView(view, lp)
+            cardView = view
+            cardOwner = owner
+        } catch (t: Throwable) {
+            owner.destroy()
+        }
+    }
+
+    private fun dismissCard() {
+        val v = cardView ?: return
+        cardView = null
+        try {
+            wm.removeView(v)
+        } catch (t: Throwable) {
+        }
+        cardOwner?.destroy()
+        cardOwner = null
+    }
+
+    private suspend fun commit(draft: CardDraft?, category: String, pkg: String): Long {
+        if (draft == null) return -1L
+        val now = System.currentTimeMillis()
+        if (category != draft.category) {
+            App.prefs.learnCategory(draft.merchant, category)
+        }
+        val tx = Tx(
+            amountCents = draft.cents,
+            income = draft.income,
+            merchant = draft.merchant,
+            category = category,
+            source = draft.source,
+            ts = now,
+            fingerprint = PayParser.fingerprint(draft.cents, draft.merchant, now),
+            auto = true
+        )
+        val id = App.repo.add(tx)
+        if (id > 0L) buzz()
+        return id
+    }
+
+    private suspend fun undoSave(id: Long) {
+        App.repo.remove(id)
+    }
+
+    private fun buzz() {
+        try {
+            val v = getSystemService(Vibrator::class.java) ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                v.vibrate(VibrationEffect.createOneShot(18, 60))
+            }
+        } catch (t: Throwable) {
+        }
+    }
+
+    private fun openApp(draft: CardDraft?) {
+        val i = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            if (draft != null) {
+                putExtra(MainActivity.EXTRA_DRAFT_CENTS, draft.cents)
+                putExtra(MainActivity.EXTRA_DRAFT_MERCHANT, draft.merchant)
+                putExtra(MainActivity.EXTRA_DRAFT_CATEGORY, draft.category)
+            }
+        }
+        try {
+            startActivity(i)
+        } catch (t: Throwable) {
+        }
+    }
+
+    private fun openAppWithDraft(draft: CardDraft?) = openApp(draft)
+
+    // ------------------------------------------------------------ 尺寸工具
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun screenWidth(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            wm.currentWindowMetrics.bounds.width()
+        } else {
+            @Suppress("DEPRECATION")
+            resources.displayMetrics.widthPixels
+        }
+
+    private fun screenHeight(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            wm.currentWindowMetrics.bounds.height()
+        } else {
+            @Suppress("DEPRECATION")
+            resources.displayMetrics.heightPixels
+        }
+
+    // ------------------------------------------------------------ 悬浮球自绘
+
+    private inner class BallView(ctx: Context) : View(ctx) {
+
+        private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1A1917.toInt() }
+        private val fg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFAF9F6.toInt() }
+        private val rect = RectF()
+
+        private var downX = 0f
+        private var downY = 0f
+        private var startX = 0
+        private var startY = 0
+        private var dragging = false
+        private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
+
+        override fun onDraw(canvas: Canvas) {
+            val cx = width / 2f
+            val cy = height / 2f
+            val r = minOf(width, height) / 2f * 0.96f
+            canvas.drawCircle(cx, cy, r, bg)
+            val bw = r * 0.15f
+            val gap = r * 0.135f
+            val total = bw * 3 + gap * 2
+            val left = cx - total / 2f
+            val bottom = cy + r * 0.33f
+            val hs = floatArrayOf(0.38f, 0.60f, 0.82f)
+            for (i in 0..2) {
+                val h = r * hs[i]
+                val x = left + i * (bw + gap)
+                rect.set(x, bottom - h, x + bw, bottom)
+                canvas.drawRoundRect(rect, bw / 2f, bw / 2f, fg)
+            }
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            val lp = ballParams ?: return false
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX
+                    downY = e.rawY
+                    startX = lp.x
+                    startY = lp.y
+                    dragging = false
+                    animate().scaleX(0.9f).scaleY(0.9f).setDuration(90).start()
+                    return true
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (e.rawX - downX).toInt()
+                    val dy = (e.rawY - downY).toInt()
+                    if (!dragging && (abs(dx) > slop || abs(dy) > slop)) dragging = true
+                    if (dragging) {
+                        lp.x = (startX + dx).coerceIn(-width / 3, screenWidth() - width * 2 / 3)
+                        lp.y = (startY + dy).coerceIn(0, (screenHeight() - height).coerceAtLeast(0))
+                        try {
+                            wm.updateViewLayout(this, lp)
+                        } catch (t: Throwable) {
+                        }
+                    }
+                    return true
+                }
+
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    animate().scaleX(1f).scaleY(1f).setDuration(90).start()
+                    if (!dragging) {
+                        performClick()
+                    } else {
+                        snapToEdge()
+                    }
+                    return true
+                }
+            }
+            return super.onTouchEvent(e)
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
+        }
+    }
+
+    private fun snapToEdge() {
+        val v = ball ?: return
+        val lp = ballParams ?: return
+        val target = if (lp.x + v.width / 2 < screenWidth() / 2) 0 else screenWidth() - v.width
+        ValueAnimator.ofInt(lp.x, target).apply {
+            duration = 170
+            addUpdateListener {
+                lp.x = it.animatedValue as Int
+                try {
+                    wm.updateViewLayout(v, lp)
+                } catch (t: Throwable) {
+                }
+            }
+            start()
+        }
+    }
+
+    companion object {
+        private const val NOTI_ID = 1001
+
+        @Volatile
+        var instance: BubbleService? = null
+            private set
+
+        fun start(ctx: Context) {
+            try {
+                ContextCompat.startForegroundService(ctx, Intent(ctx, BubbleService::class.java))
+            } catch (t: Throwable) {
+            }
+        }
+
+        fun stop(ctx: Context) {
+            try {
+                ctx.stopService(Intent(ctx, BubbleService::class.java))
+            } catch (t: Throwable) {
+            }
+        }
+
+        fun onForegroundApp(pkg: String) {
+            instance?.handleForegroundApp(pkg)
+        }
+
+        fun onSelfForeground(front: Boolean) {
+            instance?.handleSelfForeground(front)
+        }
+
+        /** 通知里识别出来的账，直接入账（无悬浮球权限时也算兜底） */
+        fun fromNotification(pkg: String, lines: List<String>) {
+            if (!App.prefs.notifyOn) return
+            val res = PayParser.parse(lines, pkg, App.prefs) ?: return
+            if (res.confidence < 55) return
+            val now = System.currentTimeMillis()
+            val tx = Tx(
+                amountCents = res.amountCents,
+                income = res.income,
+                merchant = res.merchant,
+                category = res.category,
+                source = res.source,
+                ts = now,
+                fingerprint = PayParser.fingerprint(res.amountCents, res.merchant, now),
+                auto = true
+            )
+            App.scope.launch { App.repo.add(tx) }
+        }
+    }
+}

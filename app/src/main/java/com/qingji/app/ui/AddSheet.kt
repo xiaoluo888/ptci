@@ -1,0 +1,216 @@
+package com.qingji.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.qingji.app.App
+import com.qingji.app.data.Tx
+import com.qingji.app.parse.CategoryRules
+import com.qingji.app.ui.theme.C
+import com.qingji.app.ui.theme.categoryColor
+import com.qingji.app.ui.theme.tabular
+import com.qingji.app.util.Fmt
+import kotlinx.coroutines.launch
+
+private val AMOUNT_RE = Regex("^\\d{0,7}(\\.\\d{0,2})?$")
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AddSheet(seed: DraftSeed?, onDismiss: () -> Unit) {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+
+    var amount by remember {
+        mutableStateOf(seed?.let { String.format(java.util.Locale.CHINA, "%.2f", it.cents / 100.0) } ?: "")
+    }
+    var merchant by remember { mutableStateOf(seed?.merchant.orEmpty()) }
+    var category by remember { mutableStateOf(seed?.category ?: "餐饮") }
+
+    val cents = Fmt.parseYuan(amount) ?: 0L
+    val canSave = cents > 0
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = state,
+        containerColor = C.surface,
+        dragHandle = null
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 22.dp)
+                .padding(top = 22.dp)
+                .navigationBarsPadding()
+        ) {
+            Text(
+                if (seed != null) "修改这一笔" else "记一笔",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                color = C.ink
+            )
+            Spacer(Modifier.height(20.dp))
+
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text("¥", fontSize = 22.sp, color = C.ink, modifier = Modifier.padding(bottom = 6.dp))
+                Spacer(Modifier.width(3.dp))
+                BasicTextField(
+                    value = amount,
+                    onValueChange = { if (it.isEmpty() || AMOUNT_RE.matches(it)) amount = it },
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        fontSize = 36.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = C.ink,
+                        letterSpacing = (-0.8).sp,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    cursorBrush = SolidColor(C.accent),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f),
+                    decorationBox = { inner ->
+                        if (amount.isEmpty()) {
+                            Text(
+                                "0.00",
+                                fontSize = 36.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = C.ink3,
+                                style = tabular
+                            )
+                        }
+                        inner()
+                    }
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(C.lineSoft, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BasicTextField(
+                    value = merchant,
+                    onValueChange = { merchant = it.take(24) },
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = 14.sp, color = C.ink),
+                    cursorBrush = SolidColor(C.accent),
+                    modifier = Modifier.weight(1f),
+                    decorationBox = { inner ->
+                        if (merchant.isEmpty()) {
+                            Text("商户或备注，可留空", fontSize = 14.sp, color = C.ink3)
+                        }
+                        inner()
+                    }
+                )
+            }
+
+            Spacer(Modifier.height(18.dp))
+
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CategoryRules.ALL.forEach { name ->
+                    val on = name == category
+                    Row(
+                        Modifier
+                            .background(
+                                if (on) categoryColor(name).copy(alpha = 0.16f) else C.lineSoft,
+                                RoundedCornerShape(10.dp)
+                            )
+                            .clickable { category = name }
+                            .padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            Modifier
+                                .height(6.dp)
+                                .width(6.dp)
+                                .background(categoryColor(name), RoundedCornerShape(3.dp))
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            name,
+                            fontSize = 12.5.sp,
+                            color = if (on) C.ink else C.ink2,
+                            fontWeight = if (on) FontWeight.Medium else FontWeight.Normal
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(22.dp))
+
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .background(
+                        if (canSave) C.accent else C.line,
+                        RoundedCornerShape(14.dp)
+                    )
+                    .clickable(enabled = canSave) {
+                        val tx = Tx(
+                            amountCents = cents,
+                            income = false,
+                            merchant = merchant.ifBlank { category },
+                            category = category,
+                            source = "手动",
+                            ts = System.currentTimeMillis(),
+                            auto = false
+                        )
+                        if (merchant.isNotBlank()) App.prefs.learnCategory(merchant, category)
+                        scope.launch {
+                            App.repo.add(tx)
+                            onDismiss()
+                        }
+                    }
+                    .padding(vertical = 14.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "保存",
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (canSave) androidx.compose.ui.graphics.Color.White else C.ink3
+                )
+            }
+
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}

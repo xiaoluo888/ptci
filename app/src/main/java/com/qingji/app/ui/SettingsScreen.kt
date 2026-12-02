@@ -1,0 +1,383 @@
+package com.qingji.app.ui
+
+import android.content.Context
+import android.content.Intent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import com.qingji.app.App
+import com.qingji.app.service.BubbleService
+import com.qingji.app.ui.theme.C
+import com.qingji.app.util.Perm
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+@Composable
+fun SettingsScreen(perms: PermState, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var bubbleOn by remember { mutableStateOf(App.prefs.bubbleOn) }
+    var onlyPay by remember { mutableStateOf(App.prefs.onlyPayApps) }
+    var notifyOn by remember { mutableStateOf(App.prefs.notifyOn) }
+    var size by remember { mutableFloatStateOf(App.prefs.ballSizeDp.toFloat()) }
+    var alpha by remember { mutableFloatStateOf(App.prefs.ballAlpha.toFloat()) }
+    var confirmClear by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 28.dp)
+    ) {
+        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp)) {
+            Text("设置", fontSize = 22.sp, fontWeight = FontWeight.Medium, color = C.ink)
+            Spacer(Modifier.height(4.dp))
+            Text("全部数据只存在这台手机上", fontSize = 12.sp, color = C.ink3)
+        }
+
+        SectionTitle("权限")
+        Card {
+            PermRow(
+                title = "悬浮窗",
+                desc = if (perms.overlay) "已开启，可以把球放到别的应用上面" else "必须开启，否则悬浮球显示不出来",
+                ok = perms.overlay
+            ) { Perm.openOverlaySettings(ctx) }
+            Divider()
+            PermRow(
+                title = "读取屏幕文字",
+                desc = if (perms.accessibility) "已开启，能认出支付页上的金额" else "必须开启，这是识别金额的唯一途径",
+                ok = perms.accessibility
+            ) { Perm.openAccessibilitySettings(ctx) }
+            Divider()
+            PermRow(
+                title = "通知使用权",
+                desc = if (perms.notifyListener) "已开启，银行卡与外卖支付自动入账" else "可选，用来抓银行卡和外卖的支付通知",
+                ok = perms.notifyListener,
+                optional = true
+            ) { Perm.openNotificationListenerSettings(ctx) }
+        }
+
+        SectionTitle("悬浮球")
+        Card {
+            SwitchRow("显示悬浮球", "关掉后只能靠通知或手动记账", bubbleOn) { v ->
+                bubbleOn = v
+                App.prefs.bubbleOn = v
+                if (v) BubbleService.start(ctx) else BubbleService.stop(ctx)
+            }
+            Divider()
+            SwitchRow("只在支付类应用里出现", "微信、支付宝、银行、外卖里才浮出来", onlyPay) { v ->
+                onlyPay = v
+                App.prefs.onlyPayApps = v
+                BubbleService.start(ctx)
+            }
+            Divider()
+            Column(Modifier.padding(vertical = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("大小", fontSize = 13.5.sp, color = C.ink, modifier = Modifier.weight(1f))
+                    Text("${size.roundToInt()} dp", fontSize = 12.sp, color = C.ink3)
+                }
+                Slider(
+                    value = size,
+                    onValueChange = { size = it },
+                    onValueChangeFinished = {
+                        App.prefs.ballSizeDp = size.roundToInt()
+                        BubbleService.stop(ctx)
+                        BubbleService.start(ctx)
+                    },
+                    valueRange = 42f..72f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = C.accent,
+                        activeTrackColor = C.accent,
+                        inactiveTrackColor = C.lineSoft
+                    )
+                )
+            }
+            Divider()
+            Column(Modifier.padding(vertical = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("透明度", fontSize = 13.5.sp, color = C.ink, modifier = Modifier.weight(1f))
+                    Text("${alpha.roundToInt()}%", fontSize = 12.sp, color = C.ink3)
+                }
+                Slider(
+                    value = alpha,
+                    onValueChange = { alpha = it },
+                    onValueChangeFinished = {
+                        App.prefs.ballAlpha = alpha.roundToInt()
+                        BubbleService.stop(ctx)
+                        BubbleService.start(ctx)
+                    },
+                    valueRange = 30f..100f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = C.accent,
+                        activeTrackColor = C.accent,
+                        inactiveTrackColor = C.lineSoft
+                    )
+                )
+            }
+        }
+
+        SectionTitle("自动记账")
+        Card {
+            SwitchRow("读取支付通知", "不点悬浮球也能自动记一笔", notifyOn) { v ->
+                notifyOn = v
+                App.prefs.notifyOn = v
+            }
+            Divider()
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("确认倒计时", fontSize = 13.5.sp, color = C.ink)
+                    Text(
+                        if (App.prefs.countdownMs <= 1200) "几乎立即入账" else "识别后自动入账的等待时间",
+                        fontSize = 11.sp,
+                        color = C.ink3
+                    )
+                }
+                Text(
+                    String.format(Locale.CHINA, "%.1f 秒", App.prefs.countdownMs / 1000.0),
+                    fontSize = 12.5.sp,
+                    color = C.accent
+                )
+            }
+        }
+
+        SectionTitle("数据")
+        Card {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { exportCsv(ctx, scope) }
+                    .padding(vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("导出 CSV", fontSize = 13.5.sp, color = C.ink, modifier = Modifier.weight(1f))
+                Icon(Icons.Rounded.ChevronRight, null, tint = C.ink3, modifier = Modifier.size(16.dp))
+            }
+            Divider()
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { confirmClear = true }
+                    .padding(vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("清空全部记录", fontSize = 13.5.sp, color = C.warn, modifier = Modifier.weight(1f))
+            }
+        }
+
+        SectionTitle("关于")
+        Card {
+            Row(Modifier.padding(vertical = 6.dp)) {
+                Text("版本", fontSize = 13.sp, color = C.ink2, modifier = Modifier.weight(1f))
+                Text("1.0", fontSize = 13.sp, color = C.ink3)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "即记不联网、不申请网络权限，所有记录都在本机数据库里。识别用的正则与分类规则也全在本地跑。",
+                fontSize = 11.5.sp,
+                color = C.ink3,
+                lineHeight = 18.sp
+            )
+        }
+    }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClear = false
+                    scope.launch { App.repo.clear() }
+                }) { Text("清空", color = C.warn) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text("算了", color = C.ink2) }
+            },
+            title = { Text("清空全部记录？", fontSize = 16.sp) },
+            text = { Text("这会删掉本机上所有账目，无法恢复。", fontSize = 13.sp, color = C.ink2) },
+            containerColor = C.surface
+        )
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text,
+        fontSize = 11.5.sp,
+        color = C.ink3,
+        modifier = Modifier.padding(start = 24.dp, top = 20.dp, bottom = 8.dp)
+    )
+}
+
+@Composable
+private fun Card(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    Column(
+        Modifier
+            .padding(horizontal = 20.dp)
+            .fillMaxWidth()
+            .background(C.surface, RoundedCornerShape(18.dp))
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        content = content
+    )
+}
+
+@Composable
+private fun Divider() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(0.5.dp)
+            .background(C.lineSoft)
+    )
+}
+
+@Composable
+private fun PermRow(
+    title: String,
+    desc: String,
+    ok: Boolean,
+    optional: Boolean = false,
+    onClick: () -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(7.dp)
+                .background(if (ok) C.income else if (optional) C.ink3 else C.warn, CircleShape)
+        )
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, fontSize = 13.5.sp, color = C.ink)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    if (ok) "已开启" else if (optional) "未开启" else "未开启",
+                    fontSize = 10.5.sp,
+                    color = if (ok) C.income else C.ink3
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(desc, fontSize = 11.sp, color = C.ink3, lineHeight = 15.sp)
+        }
+        Icon(Icons.Rounded.ChevronRight, null, tint = C.ink3, modifier = Modifier.size(16.dp))
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, desc: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 13.5.sp, color = C.ink)
+            Spacer(Modifier.height(2.dp))
+            Text(desc, fontSize = 11.sp, color = C.ink3)
+        }
+        Spacer(Modifier.width(10.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = C.accent,
+                checkedBorderColor = C.accent,
+                uncheckedThumbColor = Color.White,
+                uncheckedTrackColor = C.line,
+                uncheckedBorderColor = C.line
+            )
+        )
+    }
+}
+
+private fun exportCsv(ctx: Context, scope: kotlinx.coroutines.CoroutineScope) {
+    scope.launch {
+        val rows = App.repo.allSync().sortedByDescending { it.ts }
+        val sb = StringBuilder()
+        sb.append("时间,金额,收支,商户,分类,来源,备注\n")
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
+        rows.forEach { t ->
+            sb.append(fmt.format(Date(t.ts))).append(',')
+                .append(String.format(Locale.CHINA, "%.2f", t.amountCents / 100.0)).append(',')
+                .append(if (t.income) "收入" else "支出").append(',')
+                .append(q(t.merchant)).append(',')
+                .append(q(t.category)).append(',')
+                .append(q(t.source)).append(',')
+                .append(q(t.note)).append('\n')
+        }
+        val file = File(ctx.cacheDir, "jiji-export.csv")
+        withContext(Dispatchers.IO) { file.writeText("\uFEFF" + sb.toString()) }
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/csv"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        withContext(Dispatchers.Main) {
+            ctx.startActivity(Intent.createChooser(send, "导出账目").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+}
+
+private fun q(s: String): String = "\"" + s.replace("\"", "\"\"") + "\""

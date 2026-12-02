@@ -1,0 +1,222 @@
+package com.qingji.app.parse
+
+import com.qingji.app.data.Prefs
+
+/**
+ * 从支付结果页 / 通知里的文本行中提取一笔账。
+ * 全靠本地正则与规则表，不联网、不上传。
+ */
+object PayParser {
+
+    data class Result(
+        val amountCents: Long,
+        val income: Boolean,
+        val merchant: String,
+        val category: String,
+        val source: String,
+        val confidence: Int,
+        val raw: String = ""
+    )
+
+    private val MONEY_SIGN = Regex("""[¥￥]\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""")
+    private val MONEY_RMB = Regex("""(?:RMB|CNY|人民币)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""")
+    private val MONEY_MINUS = Regex("""-\s*([0-9][0-9,]*\.[0-9]{2})""")
+    private val MONEY_YUAN = Regex("""([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*元""")
+    private val MONEY_BARE = Regex("""^([0-9][0-9,]*\.[0-9]{2})$""")
+
+    private val PLUS_NEAR = listOf(
+        "支付", "付款", "实付", "合计", "消费", "金额", "支出", "扣款", "总计", "应收"
+    )
+    private val NEG_NEAR = listOf(
+        "余额", "红包", "优惠", "立减", "折扣", "手续费", "积分", "额度", "可用", "免密",
+        "限额", "扣款顺序", "账单", "上月", "累计", "剩余", "单号", "订单号", "交易号",
+        "编号", "卡号", "尾号", "时间", "到期", "年费", "免费"
+    )
+    private val SUCCESS = listOf("支付成功", "付款成功", "交易成功", "已完成", "已支付", "收款成功")
+
+    private val MERCHANT_LABELS = listOf(
+        "商户全称", "商户名称", "商家名称", "收款方", "收款人", "对方", "付款给", "转账给", "商户"
+    )
+    private val LABEL_EXCLUDE = listOf("订单号", "单号", "编号", "备注", "时间", "方式", "状态")
+
+    private val NOT_NAME = listOf(
+        "支付成功", "付款成功", "交易成功", "已完成", "已支付", "当前状态", "支付方式", "付款方式",
+        "商品", "商品说明", "订单", "交易", "时间", "返回", "完成", "查看", "详情", "账单",
+        "微信支付", "支付宝", "确认", "取消", "评价", "完成支付", "支付", "付款"
+    )
+
+    private val INCOME_KW = listOf("退款成功", "已退款", "退款到账", "收款成功", "已到账", "收到转账", "收入", "入账")
+
+    // ---------------------------------------------------------------- 入口
+
+    fun parse(lines: List<String>, pkg: String, prefs: Prefs? = null): Result? {
+        val clean = lines.map { normalize(it) }.filter { it.isNotEmpty() }.distinct()
+        if (clean.isEmpty()) return null
+
+        val joined = clean.joinToString(" ")
+        val cand = pickAmount(clean) ?: return null
+        if (cand.cents <= 0) return null
+
+        val income = isIncome(joined)
+        val merchant = pickMerchant(clean, cand.lineIndex) ?: fallbackMerchant(pkg, prefs)
+        val source = prefs?.sourceName(pkg) ?: defaultSource(pkg)
+        val category = when {
+            income -> "其他"
+            prefs != null && prefs.learnedCategory(merchant) != null -> prefs.learnedCategory(merchant)!!
+            else -> CategoryRules.classify(merchant + " " + joined)
+        }
+
+        var confidence = 40
+        if (cand.score >= 18) confidence += 25
+        if (cand.score >= 26) confidence += 15
+        if (merchant.isNotBlank() && merchant != source) confidence += 15
+        if (income) confidence -= 10
+
+        return Result(
+            amountCents = cand.cents,
+            income = income,
+            merchant = merchant,
+            category = category,
+            source = source,
+            confidence = confidence.coerceIn(5, 99),
+            raw = clean.joinToString(" / ").take(300)
+        )
+    }
+
+    /** 生成 5 分钟窗口指纹，用于去重 */
+    fun fingerprint(cents: Long, merchant: String, ts: Long): String =
+        "$cents|${merchant.hashCode()}|${ts / (5 * 60_000L)}"
+
+    // ---------------------------------------------------------------- 金额
+
+    private data class Cand(val cents: Long, val lineIndex: Int, val score: Int)
+
+    private fun pickAmount(lines: List<String>): Cand? {
+        val cands = ArrayList<Cand>()
+        lines.forEachIndexed { i, line ->
+            scan(line, MONEY_SIGN, 10, i, lines, cands)
+            scan(line, MONEY_RMB, 8, i, lines, cands)
+            scan(line, MONEY_YUAN, 6, i, lines, cands)
+            scan(line, MONEY_MINUS, 5, i, lines, cands)
+            scan(line, MONEY_BARE, 3, i, lines, cands)
+        }
+        if (cands.isEmpty()) return null
+        return cands.maxWithOrNull(compareBy({ it.score }, { -it.lineIndex }))
+    }
+
+    private fun scan(
+        line: String,
+        re: Regex,
+        base: Int,
+        index: Int,
+        lines: List<String>,
+        out: MutableList<Cand>
+    ) {
+        for (m in re.findAll(line)) {
+            val num = m.groupValues[1]
+            val cents = toCents(num) ?: continue
+            if (cents <= 0 || cents > 50_000_000L) continue
+
+            var s = base
+            if (num.contains('.')) s += 4
+            if (hasAny(line, PLUS_NEAR)) s += 8
+            if (hasAny(line, NEG_NEAR)) s -= 16
+            if (line.length <= 12) s += 4
+            if (line.length > 30) s -= 4
+            if (hasAny(lines.getOrNull(index - 1) ?: "", SUCCESS)) s += 4
+            if (hasAny(lines.getOrNull(index + 1) ?: "", SUCCESS)) s += 2
+            out.add(Cand(cents, index, s))
+        }
+    }
+
+    private fun toCents(raw: String): Long? {
+        val t = raw.replace(",", "").trim()
+        val d = t.toDoubleOrNull() ?: return null
+        if (d.isNaN() || d.isInfinite()) return null
+        return Math.round(d * 100)
+    }
+
+    // ---------------------------------------------------------------- 商户
+
+    private fun pickMerchant(lines: List<String>, amountIdx: Int): String? {
+        for ((i, line) in lines.withIndex()) {
+            for (label in MERCHANT_LABELS) {
+                if (!line.startsWith(label)) continue
+                val rest = line.removePrefix(label).trim().trimStart('：', ':', ' ', '-')
+                if (rest.isNotEmpty()) {
+                    if (LABEL_EXCLUDE.any { rest.startsWith(it) }) continue
+                    if (looksLikeName(rest)) return tidy(rest)
+                }
+                val next = lines.getOrNull(i + 1)?.trim().orEmpty()
+                if (looksLikeName(next)) return tidy(next)
+            }
+        }
+        for (j in amountIdx - 1 downTo 0) {
+            val c = lines[j]
+            if (looksLikeName(c)) return tidy(c)
+        }
+        for (j in amountIdx + 1 until lines.size) {
+            val c = lines[j]
+            if (looksLikeName(c)) return tidy(c)
+        }
+        return null
+    }
+
+    private fun looksLikeName(s: String): Boolean {
+        val t = s.trim()
+        if (t.length < 2 || t.length > 30) return false
+        if (t.all { it.isDigit() || it == '.' || it == ',' || it == '-' || it == ':' }) return false
+        if (t.count { it.isDigit() } > t.length / 2) return false
+        if (NOT_NAME.any { t == it || (t.startsWith(it) && t.length <= it.length + 1) }) return false
+        if (hasAny(t, NEG_NEAR)) return false
+        if (t.endsWith("元") || t.startsWith("¥") || t.startsWith("￥")) return false
+        return t.any { it.code in 0x4e00..0x9fff } || t.any { it.isLetter() }
+    }
+
+    private fun tidy(s: String): String {
+        var t = s.trim()
+        t = t.removePrefix("给").trim()
+        t = t.trimEnd('>', '》', ' ', '：', ':')
+        if (t.length > 20) t = t.take(20)
+        return t
+    }
+
+    private fun fallbackMerchant(pkg: String, prefs: Prefs?): String {
+        val name = prefs?.sourceName(pkg) ?: defaultSource(pkg)
+        return name
+    }
+
+    // ---------------------------------------------------------------- 其他
+
+    private fun isIncome(joined: String): Boolean {
+        if (joined.contains("支付成功") || joined.contains("付款成功") || joined.contains("已支付")) return false
+        return hasAny(joined, INCOME_KW)
+    }
+
+    private fun hasAny(text: String, keys: List<String>): Boolean = keys.any { text.contains(it) }
+
+    private fun normalize(src: String): String {
+        val sb = StringBuilder(src.length)
+        for (ch in src) {
+            val c = when (ch) {
+                in '０'..'９' -> '0' + (ch - '０')
+                in 'Ａ'..'Ｚ' -> 'A' + (ch - 'Ａ')
+                in 'ａ'..'ｚ' -> 'a' + (ch - 'ａ')
+                '．' -> '.'
+                '，' -> ','
+                '－' -> '-'
+                '￥' -> '¥'
+                else -> ch
+            }
+            sb.append(c)
+        }
+        return sb.toString().trim().replace(Regex("\\s+"), " ")
+    }
+
+    private fun defaultSource(pkg: String): String = when (pkg) {
+        "com.tencent.mm" -> "微信支付"
+        "com.eg.android.AlipayGphone" -> "支付宝"
+        "com.unionpay" -> "云闪付"
+        else -> "手动"
+    }
+}

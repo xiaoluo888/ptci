@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">轻记</string>
+    <string name="accessibility_label">轻记 · 读取屏幕文字</string>
+    <string name="accessibility_desc">只在点击悬浮球时读取当前界面的文字，用来找出金额和商户。不会点击、不会输入、不会修改任何界面，也不会联网上传。</string>
+    <string name="notify_label">轻记 · 通知识别</string>
+</resources>
