@@ -11,7 +11,7 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putBoolean("bubble_on", v).apply()
 
     var onlyPayApps: Boolean
-        get() = sp.getBoolean("only_pay_apps", false)
+        get() = sp.getBoolean("only_pay_apps", true)
         set(v) = sp.edit().putBoolean("only_pay_apps", v).apply()
 
     var notifyOn: Boolean
@@ -30,11 +30,33 @@ class Prefs(context: Context) {
         get() = sp.getInt("ball_alpha", 88)
         set(v) = sp.edit().putInt("ball_alpha", v).apply()
 
+    /** 球只在这些包里出现；返回可安全修改的副本 */
     var watchedPackages: Set<String>
-        get() = sp.getStringSet("watched", null) ?: DEFAULT_WATCHED.keys
-        set(v) = sp.edit().putStringSet("watched", v).apply()
+        get() = LinkedHashSet(sp.getStringSet("watched", null) ?: DEFAULT_WATCHED.keys)
+        set(v) = sp.edit().putStringSet("watched", LinkedHashSet(v)).apply()
 
-    fun sourceName(pkg: String): String = DEFAULT_WATCHED[pkg] ?: "手动"
+    fun resetWatched() = sp.edit().remove("watched").apply()
+
+    /** 应用名，用于流水里的「来源」；自带清单没有的包由用户添加时记下真实名字 */
+    fun sourceName(pkg: String): String =
+        DEFAULT_WATCHED[pkg] ?: customNames()[pkg] ?: "手动"
+
+    fun rememberAppName(pkg: String, name: String) {
+        val set = sp.getStringSet("app_names", emptySet())!!.toMutableSet()
+        set.removeAll { it.substringBefore('\u0001') == pkg }
+        set.add("$pkg\u0001$name")
+        sp.edit().putStringSet("app_names", set).apply()
+    }
+
+    private fun customNames(): Map<String, String> {
+        val set = sp.getStringSet("app_names", emptySet()) ?: return emptyMap()
+        val map = HashMap<String, String>(set.size)
+        set.forEach { entry ->
+            val parts = entry.split('\u0001')
+            if (parts.size == 2) map[parts[0]] = parts[1]
+        }
+        return map
+    }
 
     fun isWatched(pkg: String): Boolean = watchedPackages.contains(pkg)
 

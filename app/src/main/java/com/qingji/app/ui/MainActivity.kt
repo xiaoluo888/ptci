@@ -131,6 +131,7 @@ fun Root(seed: DraftSeed?) {
     var sheet by remember { mutableStateOf<DraftSeed?>(seed) }
     var sheetOpen by remember { mutableStateOf(seed != null) }
     var editing by remember { mutableStateOf<com.qingji.app.data.Tx?>(null) }
+    var showApps by remember { mutableStateOf(false) }
     val perms = rememberPermState()
 
     val openSheet: (DraftSeed?) -> Unit = {
@@ -140,7 +141,15 @@ fun Root(seed: DraftSeed?) {
     }
 
     Box(Modifier.fillMaxSize()) {
-        Scaffold(
+        if (showApps) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(C.paper)
+            ) {
+                AppsScreen(onBack = { showApps = false })
+            }
+        } else Scaffold(
             containerColor = C.paper,
             bottomBar = {
                 JijiBottomBar(tab) { tab = it }
@@ -163,7 +172,11 @@ fun Root(seed: DraftSeed?) {
                         }
                     )
                     1 -> StatsScreen()
-                    else -> SettingsScreen(perms = perms, onBack = { tab = 0 })
+                    else -> SettingsScreen(
+                        perms = perms,
+                        onBack = { tab = 0 },
+                        onManageApps = { showApps = true }
+                    )
                 }
             }
         }

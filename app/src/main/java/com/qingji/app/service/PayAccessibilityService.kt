@@ -31,35 +31,44 @@ class PayAccessibilityService : AccessibilityService() {
     private val pollTop = object : Runnable {
         override fun run() {
             try {
-                val ws = windows
-                val top = ws
-                    ?.asSequence()
-                    ?.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
-                    ?.maxByOrNull { it.layer }
-                    ?.root
-                    ?.packageName
-                    ?.toString()
-                if (!top.isNullOrEmpty()) {
-                    val pkg = top.substringBefore(':')
-                    if (!isTransient(pkg) && pkg != lastTopPkg) {
+                val pkg = resolveTopPackage()
+                if (!pkg.isNullOrEmpty()) {
+                    if (pkg != lastTopPkg) {
                         lastTopPkg = pkg
                         if (pkg != packageName) {
-                            Log.d(TAG, "top -> $pkg")
+                            Log.d(TAG, "poll -> $pkg")
                             BubbleService.onForegroundApp(pkg, this@PayAccessibilityService)
                         }
                     }
                 } else {
-                    // windows 或 root 拿不到时不能当成「没有前台应用」，否则球会被误藏
+                    // 两种方式都拿不到时不能当成「没有前台应用」，否则球会被误藏
                     val now = System.currentTimeMillis()
-                    if (now - lastPollWarn > 10_000L) {
+                    if (now - lastPollWarn > 15_000L) {
                         lastPollWarn = now
-                        Log.d(TAG, "poll no-top windows=${ws?.size ?: -1}")
+                        Log.d(TAG, "poll no-top windows=${windows?.size ?: -1}")
                     }
                 }
             } catch (_: Throwable) {
             }
             main.postDelayed(this, 700)
         }
+    }
+
+    /**
+     * 当前前台包名。MIUI 上 windows 里的 root 经常全为 null，
+     * 所以先看活动窗口（rootInActiveWindow），再退回按层级最高的应用窗口。
+     */
+    private fun resolveTopPackage(): String? {
+        val active = rootInActiveWindow?.packageName?.toString()?.substringBefore(':')
+        if (!active.isNullOrEmpty() && !isTransient(active) && active != packageName) return active
+
+        val ws = windows ?: return active
+        val best = ws.asSequence()
+            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            .maxByOrNull { it.layer }
+        val fromWindow = best?.root?.packageName?.toString()?.substringBefore(':')
+        if (!fromWindow.isNullOrEmpty() && !isTransient(fromWindow) && fromWindow != packageName) return fromWindow
+        return if (active.isNullOrEmpty() || isTransient(active)) fromWindow else active
     }
 
     override fun onServiceConnected() {

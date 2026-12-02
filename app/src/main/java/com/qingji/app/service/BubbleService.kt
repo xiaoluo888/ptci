@@ -52,6 +52,7 @@ class BubbleService : Service() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        selfForeground = consumePendingSelf()
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         startAsForeground()
         if (Settings.canDrawOverlays(this)) addBall()
@@ -114,8 +115,9 @@ class BubbleService : Service() {
             y = (screenHeight() - size) / 2
         }
         v.alpha = App.prefs.ballAlpha / 100f
-        v.visibility = if (shouldShowBall(currentPkg)) View.VISIBLE else View.GONE
-        ballShown = v.visibility == View.VISIBLE
+        val showNow = visibleNow()
+        v.visibility = if (showNow) View.VISIBLE else View.GONE
+        ballShown = showNow
         v.setOnClickListener { onBallTap() }
         try {
             wm.addView(v, lp)
@@ -173,6 +175,11 @@ class BubbleService : Service() {
         val show = visibleNow()
         android.util.Log.d("QingJi", "foreground=$pkg show=$show")
         setBallVisible(show)
+    }
+
+    /** 清单改了以后立刻按当前前台重算一次显隐 */
+    fun refresh() {
+        handleForegroundApp(currentPkg)
     }
 
     fun handleSelfForeground(front: Boolean) {
@@ -473,9 +480,20 @@ class BubbleService : Service() {
             if (ctx != null) start(ctx)
         }
 
+        fun refresh() {
+            instance?.refresh()
+        }
+
         fun onSelfForeground(front: Boolean) {
+            // 服务可能还在异步启动，先把状态存下来，等 onCreate 再补上
+            pendingSelf = front
             instance?.handleSelfForeground(front)
         }
+
+        @Volatile
+        private var pendingSelf = false
+
+        internal fun consumePendingSelf(): Boolean = pendingSelf
 
         /** 通知里识别出来的账，直接入账（无悬浮球权限时也算兜底） */
         fun fromNotification(pkg: String, lines: List<String>) {

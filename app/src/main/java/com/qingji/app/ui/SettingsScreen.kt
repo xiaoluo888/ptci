@@ -59,7 +59,11 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
-fun SettingsScreen(perms: PermState, onBack: () -> Unit) {
+fun SettingsScreen(
+    perms: PermState,
+    onBack: () -> Unit,
+    onManageApps: () -> Unit
+) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -113,10 +117,18 @@ fun SettingsScreen(perms: PermState, onBack: () -> Unit) {
                 if (v) BubbleService.start(ctx) else BubbleService.stop(ctx)
             }
             Divider()
-            SwitchRow("只在支付类应用里出现", "微信、支付宝、银行、外卖里才浮出来", onlyPay) { v ->
+            SwitchRow("只在清单里的应用出现", "关掉就所有界面都显示球", onlyPay) { v ->
                 onlyPay = v
                 App.prefs.onlyPayApps = v
                 BubbleService.start(ctx)
+            }
+            if (onlyPay) {
+                Divider()
+                LinkRow(
+                    title = "管理应用列表",
+                    desc = "已选 ${App.prefs.watchedPackages.size} 个应用，球只在它们里出现",
+                    onClick = onManageApps
+                )
             }
             Divider()
             Column(Modifier.padding(vertical = 12.dp)) {
@@ -319,6 +331,30 @@ private fun PermRow(
             Text(desc, fontSize = 11.sp, color = C.ink3, lineHeight = 15.sp)
         }
         Icon(Icons.Rounded.ChevronRight, null, tint = C.ink3, modifier = Modifier.size(16.dp))
+    }
+}
+
+@Composable
+private fun LinkRow(title: String, desc: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 13.5.sp, color = C.ink)
+            Spacer(Modifier.height(2.dp))
+            Text(desc, fontSize = 11.sp, color = C.ink3)
+        }
+        Spacer(Modifier.width(8.dp))
+        Icon(
+            Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = C.ink3,
+            modifier = Modifier.size(17.dp)
+        )
     }
 }
 
