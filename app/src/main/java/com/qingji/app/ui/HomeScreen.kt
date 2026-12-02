@@ -298,7 +298,8 @@ private fun PermissionHint(perms: PermState, onOpenSettings: () -> Unit) {
 
 @Composable
 private fun DayHeader(list: List<Tx>) {
-    val total = list.filter { !it.income }.sumOf { it.amountCents }
+    val expense = list.filter { !it.income }.sumOf { it.amountCents }
+    val income = list.filter { it.income }.sumOf { it.amountCents }
     Row(
         Modifier
             .fillMaxWidth()
@@ -311,12 +312,24 @@ private fun DayHeader(list: List<Tx>) {
             color = C.ink2,
             modifier = Modifier.weight(1f)
         )
-        Text(
-            "支出 " + Fmt.money(total),
-            fontSize = 11.sp,
-            color = C.ink3,
-            style = tabular
-        )
+        if (income > 0) {
+            Text(
+                "收入 " + Fmt.money(income),
+                fontSize = 11.sp,
+                color = C.income,
+                style = tabular
+            )
+            Spacer(Modifier.width(10.dp))
+        }
+        // 一整天只有进账时不显示「支出 0.00」，免得看起来像记错了
+        if (expense > 0 || income == 0L) {
+            Text(
+                "支出 " + Fmt.money(expense),
+                fontSize = 11.sp,
+                color = C.ink3,
+                style = tabular
+            )
+        }
     }
 }
 

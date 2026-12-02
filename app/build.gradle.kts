@@ -12,9 +12,11 @@ android {
         applicationId = "com.qingji.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.1.0"
         vectorDrawables { useSupportLibrary = true }
+        // 应用名走占位符，dev 变体可以改成「轻记 DEV」，避免两个图标分不清
+        manifestPlaceholders["appLabel"] = "@string/app_name"
     }
 
     val localKs = file("local.keystore")
@@ -43,6 +45,20 @@ android {
         }
         debug {
             if (localKs.exists()) signingConfig = signingConfigs.getByName("local")
+        }
+        // 开发自测专用变体：独立包名，可与稳定版共存，账本数据互不影响。
+        // 日常验证新功能一律装这个，别拿真实账本做实验。
+        create("dev") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-DEV"
+            manifestPlaceholders["appLabel"] = "轻记 DEV"
+            signingConfig = if (localKs.exists()) {
+                signingConfigs.getByName("local")
+            } else {
+                signingConfigs.getByName("debug")
+            }
+            matchingFallbacks += listOf("debug")
         }
     }
 

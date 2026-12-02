@@ -1,0 +1,137 @@
+# 开发规范（agents.md）
+
+本文件是本仓库的协作约定，所有改动（人或 AI）都必须遵守。
+**改动仓库结构的流程本身也要改这里，不要只在口头说明。**
+
+---
+
+## 1. 分支模型
+
+| 分支 | 定位 | 允许直接提交 |
+| --- | --- | --- |
+| `master` | 稳定分支。只接受验证过的改动，随时可发版 | ❌ 禁止 |
+| `develop` | 集成分支。日常合并到这里，允许不稳定 | ❌ 禁止直接开发 |
+| `hotfix/*` | 修复分支，从 `master` 拉出 | ✅ |
+| `feature/*` | 新功能分支，从 `develop` 拉出 | ✅ |
+
+> 两个长期分支（`master` / `develop`）都不直接写代码，代码只在临时分支上产生。
+
+## 2. 开发流程
+
+### 2.1 修 Bug（hotfix）
+
+```bash
+git checkout master
+git pull origin master
+git checkout -b hotfix/<简短英文描述>
+
+# 开发 + 自测
+./gradlew :app:testDebugUnitTest :app:assembleDev
+
+# 1) 先合到 develop 验证
+git checkout develop
+git pull origin develop
+git merge --no-ff hotfix/<描述>
+git push origin develop
+
+# 2) develop 上验证没问题后，再合回 master
+git checkout master
+git merge --no-ff hotfix/<描述>
+git push origin master
+```
+
+### 2.2 做新功能（feature）
+
+```bash
+git checkout develop
+git pull origin develop
+git checkout -b feature/<简短英文描述>
+# 开发 → 合并回 develop → 验证稳定后再由 develop 合入 master
+```
+
+### 2.3 合并硬性要求
+
+合并前必须全部通过，任何一项失败都不许合：
+
+```bash
+./gradlew :app:testDebugUnitTest :app:assembleDev
+```
+
+- 单元测试：`0 failures`
+- 编译：`BUILD SUCCESSFUL`
+- 涉及解析规则（`PayParser` / `CategoryRules`）的改动，**必须补回归用例**，不允许只改实现
+
+### 2.4 提交信息
+
+中文、动宾结构、说清「修了什么现象」，不要写 "update" / "fix bug"。
+
+```
+修复收入短信被当成支出：收支方向改为独立判定
+新增确认倒计时可配置：设置页滑块 1–10 秒
+```
+
+---
+
+## 3. 版本号与构建变体
+
+### 3.1 变体
+
+| 变体 | 命令 | applicationId | 版本名 | 用途 |
+| --- | --- | --- | --- | --- |
+| `dev` | `./gradlew :app:assembleDev` | `com.qingji.app.dev` | `x.y.z-DEV` | 日常开发自测，**可与稳定版共存** |
+| `debug` | `./gradlew :app:assembleDebug` | `com.qingji.app` | `x.y.z` | 调试稳定版 |
+| `release` | `./gradlew :app:assembleRelease` | `com.qingji.app` | `x.y.z` | 发版 |
+
+- `dev` 与稳定版是**两个独立应用**，桌面图标分别叫「轻记 DEV」和「轻记」，账本数据互不影响。
+- 想在不碰真实账本的前提下试新功能，一律装 `dev` 版。
+- `dev` 版的数据库是空的，这是设计如此：稳定版数据不会被开发过程污染。
+
+### 3.2 版本号
+
+- 稳定版：语义化版本 `主.次.修`，同时 `versionCode` 递增（每次发版 +1）
+- dev 版：由 `versionNameSuffix` 自动加 `-DEV`，不用手动改
+- 版本号在 `app/build.gradle.kts` 的 `defaultConfig` 里统一维护
+
+---
+
+## 4. 签名（两台电脑开发的关键）
+
+**本仓库固定使用 `app/local.keystore` 一份签名，两台电脑共用同一份文件。**
+
+| 项 | 值 |
+| --- | --- |
+| 文件 | `app/local.keystore` |
+| 别名 | `qingji` |
+| storePassword / keyPassword | `qingji1234` |
+| 算法 | RSA 2048，有效期 30 年 |
+
+规则：
+
+1. **绝对不要在各自电脑上重新生成 keystore。** 签名不同的包无法覆盖安装，只能卸载重装，等于丢数据。
+2. `app/local.keystore` 已被 `.gitignore` 显式放行，随仓库同步 —— 这是有意为之，目的是让两台机器构建出的包签名一致。
+3. 换电脑 / 重装系统后，先确认 `git status` 里没有「local.keystore 被修改」，再开始构建。
+4. 若某台机器上存在历史 keystore 且已经用它发布过版本，**以那份为准**替换本仓库的文件，并同步提交，不要另起一份。
+5. 本应用是个人本地记账工具、无服务端，keystore 入库的风险可控；若将来上架应用市场，再改为私有 CI 注入。
+
+无 keystore 时 `release` 会回退到 debug 签名，仅作应急，**不要用它发版**。
+
+---
+
+## 5. 不入库的文件
+
+| 文件 | 原因 |
+| --- | --- |
+| `local.properties` | 各机器的 Android SDK 路径不同 |
+| `build/`、`.gradle/`、`.idea/` | 构建产物与 IDE 缓存 |
+| `*.apk`、`*.aab` | 产物 |
+
+`app/local.keystore` 是唯一例外，理由见第 4 节。
+
+---
+
+## 6. 代码约定
+
+- Kotlin + Compose，包结构：`data`（Room/仓库/偏好）、`parse`（解析引擎）、`service`（无障碍/通知/悬浮球）、`ui`（界面）
+- 解析引擎的原则是**宁可放弃也不猜**：语境不成立时返回 `null`，让用户手动记，不允许硬凑一笔错账
+- 新增可配置项：默认值放 `Prefs`，界面写回后立即生效，不要求重启
+- 界面文案用中文、口语化；金额一律走 `Fmt.money`，不要手工拼 `¥`

@@ -38,7 +38,15 @@ val categoryPalette: Map<String, Color> = mapOf(
     "通讯" to cat(0xFFA08C7A),
     "教育" to cat(0xFF6E8B9E),
     "人情" to cat(0xFFC77B7B),
-    "其他" to cat(0xFFB4B0A6)
+    "其他" to cat(0xFFB4B0A6),
+    // 收入分类：整体偏冷绿，和支出的暖色调区分开（取值与上面互不重复）
+    "工资" to cat(0xFF3F7D64),
+    "奖金" to cat(0xFF4A7FA8),
+    "报销" to cat(0xFF8087B0),
+    "退款" to cat(0xFF96A86B),
+    "红包" to cat(0xFFC0573F),
+    "转账" to cat(0xFF4E8C9E),
+    "投资" to cat(0xFFB98A3F)
 )
 
 fun categoryColor(name: String): Color = categoryPalette[name] ?: categoryPalette["其他"]!!

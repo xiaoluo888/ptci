@@ -52,7 +52,6 @@ import com.qingji.app.util.TimeUtil
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
-import kotlin.math.roundToInt
 
 data class CardDraft(
     val cents: Long,
@@ -89,7 +88,7 @@ fun ConfirmCardHost(
     var category by remember { mutableStateOf(draft?.category ?: "其他") }
     var progress by remember { mutableFloatStateOf(1f) }
     var savedId by remember { mutableLongStateOf(-1L) }
-    var secondsLeft by remember { mutableIntStateOf((countdownMs / 1000.0).roundToInt().coerceAtLeast(1)) }
+    var secondsLeft by remember { mutableIntStateOf(ceil(countdownMs / 1000.0).toInt().coerceAtLeast(1)) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(phase) {
@@ -142,7 +141,8 @@ fun ConfirmCardHost(
                 Spacer(Modifier.height(10.dp))
                 Chips(
                     selected = category,
-                    enabled = phase == Phase.Counting,
+                    income = draft.income,
+                    enabled = phase == Phase.Counting || phase == Phase.Confirm,
                     onSelect = { category = it }
                 )
                 Spacer(Modifier.height(14.dp))
@@ -187,7 +187,8 @@ private fun Header(draft: CardDraft, category: String, modifier: Modifier = Modi
             )
             Spacer(Modifier.height(3.dp))
             Text(
-                text = "${category} · ${draft.source} · ${TimeUtil.timeLabel(draft.time)}",
+                text = (if (draft.income) "收入" else "支出") +
+                    " · ${category} · ${draft.source} · ${TimeUtil.timeLabel(draft.time)}",
                 fontSize = 11.sp,
                 color = C.ink3
             )
@@ -214,13 +215,13 @@ private fun Header(draft: CardDraft, category: String, modifier: Modifier = Modi
 }
 
 @Composable
-private fun Chips(selected: String, enabled: Boolean, onSelect: (String) -> Unit) {
+private fun Chips(selected: String, income: Boolean, enabled: Boolean, onSelect: (String) -> Unit) {
     Row(
         Modifier
             .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        CategoryRules.ALL.forEach { name ->
+        CategoryRules.categories(income).forEach { name ->
             val on = name == selected
             Box(
                 Modifier

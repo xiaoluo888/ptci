@@ -1,6 +1,7 @@
 package com.qingji.app.parse
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -81,6 +82,82 @@ class PayParserTest {
         )
         assertNotNull(r)
         assertTrue(r!!.income)
+    }
+
+    // ------------------------------------------------------------ 收入
+
+    @Test
+    fun alipayCollectSuccess() {
+        val r = parse(
+            "收款成功",
+            "¥50.00",
+            "付款方",
+            "王五",
+            "收款时间",
+            "2026年12月02日 20:10:33"
+        )
+        assertEquals("parsed=$r", 5000L, r?.amountCents)
+        assertTrue("should be income: $r", r!!.income)
+        assertEquals("王五", r.merchant)
+        assertEquals("转账", r.category)
+    }
+
+    @Test
+    fun wechatTransferReceived() {
+        val r = parse(
+            "微信支付",
+            "转账",
+            "+200.00",
+            "已存入零钱",
+            "收款方",
+            "张三",
+            pkg = "com.tencent.mm"
+        )
+        assertEquals("parsed=$r", 20000L, r?.amountCents)
+        assertTrue("should be income: $r", r!!.income)
+        assertEquals("张三", r.merchant)
+        assertEquals("转账", r.category)
+    }
+
+    @Test
+    fun bankSalarySmsIsIncome() {
+        val r = parse(
+            "【工商银行】",
+            "您尾号1234卡于12月2日09:30入账工资12,000.00元，可用余额20,000.00元",
+            pkg = "com.icbc"
+        )
+        assertEquals("parsed=$r", 1_200_000L, r?.amountCents)
+        assertTrue("should be income: $r", r!!.income)
+        assertEquals("工资", r.category)
+        assertEquals("工商银行", r.merchant)
+    }
+
+    @Test
+    fun wechatRedPacketIsIncome() {
+        val r = parse(
+            "收到红包",
+            "¥8.88",
+            "来自",
+            "张三",
+            pkg = "com.tencent.mm"
+        )
+        assertEquals("parsed=$r", 888L, r?.amountCents)
+        assertTrue("should be income: $r", r!!.income)
+        assertEquals("红包", r.category)
+    }
+
+    /** 支出页上的「收款方」是商户标签，不能把整笔账判成收入 */
+    @Test
+    fun payeeLabelOnPaymentStaysExpense() {
+        val r = parse(
+            "付款成功",
+            "¥66.00",
+            "收款方",
+            "老王烧烤"
+        )
+        assertEquals("parsed=$r", 6600L, r?.amountCents)
+        assertFalse("should be expense: $r", r!!.income)
+        assertEquals("老王烧烤", r.merchant)
     }
 
     // ------------------------------------------------------------ 不该认的
