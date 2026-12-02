@@ -47,7 +47,8 @@ import com.qingji.app.util.Perm
 data class DraftSeed(
     val cents: Long,
     val merchant: String,
-    val category: String
+    val category: String,
+    val income: Boolean = false
 )
 
 data class PermState(
@@ -79,7 +80,8 @@ class MainActivity : ComponentActivity() {
         return DraftSeed(
             cents = cents,
             merchant = i.getStringExtra(EXTRA_DRAFT_MERCHANT).orEmpty(),
-            category = i.getStringExtra(EXTRA_DRAFT_CATEGORY) ?: "其他"
+            category = i.getStringExtra(EXTRA_DRAFT_CATEGORY) ?: "其他",
+            income = i.getBooleanExtra(EXTRA_DRAFT_INCOME, false)
         )
     }
 
@@ -100,6 +102,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_DRAFT_CENTS = "draft_cents"
         const val EXTRA_DRAFT_MERCHANT = "draft_merchant"
         const val EXTRA_DRAFT_CATEGORY = "draft_category"
+        const val EXTRA_DRAFT_INCOME = "draft_income"
     }
 }
 

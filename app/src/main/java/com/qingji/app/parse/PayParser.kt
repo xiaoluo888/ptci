@@ -21,11 +21,17 @@ object PayParser {
     private val MONEY_SIGN = Regex("""[¥￥]\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""")
     private val MONEY_RMB = Regex("""(?:RMB|CNY|人民币)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""")
     private val MONEY_MINUS = Regex("""-\s*([0-9][0-9,]*\.[0-9]{2})""")
+    private val MONEY_PLUS = Regex("""\+\s*([0-9][0-9,]*\.[0-9]{2})""")
     private val MONEY_YUAN = Regex("""([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*元""")
     private val MONEY_BARE = Regex("""^([0-9][0-9,]*\.[0-9]{2})$""")
 
     private val PLUS_NEAR = listOf(
         "支付", "付款", "实付", "合计", "消费", "金额", "支出", "扣款", "总计", "应收"
+    )
+    /** 收入侧的金额语境：贴着这些词的数字更可能是进账 */
+    private val INCOME_NEAR = listOf(
+        "收款", "到账", "入账", "收到", "转入", "退款", "退回", "工资", "奖金",
+        "报销", "收入", "存入", "分红", "利息", "返利", "返现", "付款方"
     )
     private val NEG_NEAR = listOf(
         "余额", "红包", "优惠", "立减", "折扣", "手续费", "积分", "额度", "可用", "免密",
@@ -43,8 +49,10 @@ object PayParser {
 
     // 「商户全称」是发票抬头（四川金拱门食品有限公司），排在后面；
     // 收款方/商户名称 这类才是你认得的名字（麦当劳）
+    // 付款方/付款人/汇款人 是收入页上的「谁给我转的」，方向和收款方相反，但提取方式一样
     private val MERCHANT_LABELS = listOf(
-        "收款方", "收款人", "付款给", "转账给", "商户全称", "商户简称", "商户名称", "商家名称", "对方", "商户"
+        "收款方", "收款人", "付款方", "付款人", "汇款人", "转账人", "付款给", "转账给",
+        "商户全称", "商户简称", "商户名称", "商家名称", "对方", "商户"
     ).sortedByDescending { it.length }
     // 抬头是公司名时，用商品/项目名当品牌名更好认
     private val BRAND_LABELS = listOf("商品名称", "服务名称", "商品", "项目", "品名")
@@ -53,14 +61,48 @@ object PayParser {
     // 页面标题位上的这些词不是商户名
     private val BRAND_STOP = listOf("详情", "服务", "会员", "支付", "订单", "账单", "交易", "首页", "完成", "成功", "记录")
     private val LABEL_EXCLUDE = listOf("订单号", "单号", "编号", "备注", "时间", "方式", "状态")
+    /** 「付款方式」被当成「付款方」+「式」、「收款方账号」被当成「收款方」+「账号」，这类残片不是值 */
+    private val VALUE_NOISE = listOf(
+        "式", "账号", "卡号", "名称", "全称", "简称", "名", "时间", "状态", "说明", "备注", "类型", "信息"
+    )
 
     private val NOT_NAME = listOf(
         "支付成功", "付款成功", "交易成功", "已完成", "已支付", "当前状态", "支付方式", "付款方式",
         "商品", "商品说明", "订单", "交易", "时间", "返回", "完成", "查看", "详情", "账单",
-        "微信支付", "支付宝", "确认", "取消", "评价", "完成支付", "支付", "付款"
+        "微信支付", "支付宝", "确认", "取消", "评价", "完成支付", "支付", "付款",
+        // 收入页上的状态词：「收款到账」「已存入零钱」这些不是人也不是商户
+        "收款到账", "收款成功", "已收款", "已收钱", "已到账", "到账", "入账",
+        "转账", "微信转账", "支付宝转账", "来自", "收到红包", "退款成功", "退款到账", "退款"
     )
 
-    private val INCOME_KW = listOf("退款成功", "已退款", "退款到账", "收款成功", "已到账", "收到转账", "收入", "入账")
+    // ---------------------------------------------------------------- 收支方向
+
+    /** 退款类：付款页上不会出现，出现即判为收入 */
+    private val REFUND_KW = listOf("退款", "原路退回", "已退回", "退货成功", "退回原账户")
+
+    /** 收款类：完整的收款短语。注意不要用裸「收款」——「收款方」是支出页的商户标签 */
+    private val COLLECT_KW = listOf(
+        "收款成功", "收款到账", "已收款", "已收钱", "成功收款", "收款方已收款",
+        "收到转账", "转账到账", "二维码收款", "收款通知"
+    )
+
+    /** 通用进账词：银行短信里的「入账」「转入」「工资」都靠这一组 */
+    private val GENERIC_INCOME_KW = listOf(
+        "入账", "到账", "存入", "转入", "收入", "工资", "薪", "奖金", "报销",
+        "分红", "利息", "返利", "返现", "补贴", "红包"
+    )
+
+    /** 硬支出证据：出现这些词且没有更强的收款/退款证据时，判为支出 */
+    private val EXPENSE_KW = listOf(
+        "支付成功", "付款成功", "支付完成", "已支付", "已付款", "成功付款", "交易成功",
+        "消费", "扣款", "支出", "实付", "付款给", "转账给", "扣费", "付款金额", "支付金额"
+    )
+
+    /** 用来放宽「这一页确实是一笔钱的收付」这道闸门 */
+    private val INCOME_CTX = listOf(
+        "收款", "到账", "入账", "退款", "退回", "存入", "转入", "转账", "收入", "工资",
+        "薪", "奖金", "报销", "分红", "利息", "返利", "返现", "补贴", "红包"
+    )
 
     /** 「2小时前」「刚刚」「15:04」这类时间文案不能当商户名 */
     private val TIME_LIKE = Regex(
@@ -77,17 +119,31 @@ object PayParser {
         val cand = pickAmount(clean) ?: return null
         if (cand.cents <= 0) return null
 
-        // 关键闸门：支付页一定有“成功/实付/收款方”这类语境。
+        // 关键闸门：这一页必须有“成功/实付/收款方”这类语境。
         // 首页资讯、收益展示里的数字很像金额，但语境对不上，宁可让用户手动记。
         val strongCtx = hasAny(joined, SUCCESS) || hasAny(joined, STRONG_CTX)
-        val amountScore = cand.score + if (strongCtx) 10 else 0
+        // 收入语境要求两个条件同时成立：
+        //   1) 语境词贴着金额出现（金额所在行 ±1 行）；
+        //   2) 金额是「真实现金写法」（带 ¥ / 带角分）。
+        // 否则资讯流里一句「到账太开心了」配上一个「17600元」就能造出一笔假收入。
+        // 退款/收款成功这类完整短语不受此限——付款页上它们根本不会出现。
+        val amountWindow = listOfNotNull(
+            clean.getOrNull(cand.lineIndex - 1),
+            clean.getOrNull(cand.lineIndex),
+            clean.getOrNull(cand.lineIndex + 1)
+        ).joinToString(" ")
+        val incomeCtx = hasAny(joined, REFUND_KW) ||
+            hasAny(joined, COLLECT_KW) ||
+            (cand.strong && hasAny(amountWindow, INCOME_CTX))
+        val amountScore = cand.score + if (strongCtx || incomeCtx) 10 else 0
         if (amountScore < 16) return null
 
         val income = isIncome(joined)
         val merchant = pickMerchant(clean, cand.lineIndex) ?: fallbackMerchant(pkg, prefs)
         val source = prefs?.sourceName(pkg) ?: defaultSource(pkg)
         val category = when {
-            income -> "其他"
+            // 收入有自己的分类体系；支出仍按商户关键词归到消费类别
+            income -> CategoryRules.classifyIncome(merchant + " " + joined)
             prefs != null && prefs.learnedCategory(merchant) != null -> prefs.learnedCategory(merchant)!!
             else -> CategoryRules.classify(merchant + " " + joined)
         }
@@ -115,13 +171,14 @@ object PayParser {
 
     // ---------------------------------------------------------------- 金额
 
-    private data class Cand(val cents: Long, val lineIndex: Int, val score: Int)
+    private data class Cand(val cents: Long, val lineIndex: Int, val score: Int, val strong: Boolean)
 
     private fun pickAmount(lines: List<String>): Cand? {
         val cands = ArrayList<Cand>()
         lines.forEachIndexed { i, line ->
             scan(line, MONEY_SIGN, 10, i, lines, cands)
             scan(line, MONEY_RMB, 8, i, lines, cands)
+            scan(line, MONEY_PLUS, 9, i, lines, cands)
             scan(line, MONEY_YUAN, 6, i, lines, cands)
             scan(line, MONEY_MINUS, 5, i, lines, cands)
             scan(line, MONEY_BARE, 3, i, lines, cands)
@@ -148,12 +205,16 @@ object PayParser {
             // 只看数字前后一小段，避免「消费28元，余额8000元」这类长句互相污染
             val near = nearText(line, m.range.first, m.range.last)
             if (hasAny(near, PLUS_NEAR)) s += 8
+            if (hasAny(near, INCOME_NEAR)) s += 8
             if (hasAny(near, NEG_NEAR)) s -= 16
             if (line.length <= 12) s += 4
             if (line.length > 30) s -= 4
             if (hasAny(lines.getOrNull(index - 1) ?: "", SUCCESS)) s += 4
             if (hasAny(lines.getOrNull(index + 1) ?: "", SUCCESS)) s += 2
-            out.add(Cand(cents, index, s))
+            // 「真实现金写法」：带币种符号，或带角分（28.00 / +200.00）。
+            // 「17600元」这种裸整数+元太容易被资讯里的数字命中，不能当进账证据。
+            val strong = num.contains('.') || base >= 8
+            out.add(Cand(cents, index, s, strong))
         }
     }
 
@@ -192,6 +253,7 @@ object PayParser {
                 if (!line.startsWith(label)) continue
                 val rest = line.removePrefix(label).trim().trimStart('：', ':', ' ', '-')
                 if (rest.isNotEmpty()) {
+                    if (VALUE_NOISE.contains(rest)) continue
                     if (LABEL_EXCLUDE.any { rest.startsWith(it) }) continue
                     if (!isLabelLine(rest) && looksLikeName(rest)) return tidy(preferBrand(tidy(rest), lines))
                 }
@@ -257,6 +319,8 @@ object PayParser {
 
     private fun tidy(s: String): String {
         var t = s.trim()
+        // 银行通知里的「【工商银行】」去掉方括号才是名字
+        t = t.trim('【', '】', '[', ']').trim()
         t = t.removePrefix("给").trim()
         t = t.trimEnd('>', '》', ' ', '：', ':')
         if (t.length > 20) t = t.take(20)
@@ -270,9 +334,18 @@ object PayParser {
 
     // ---------------------------------------------------------------- 其他
 
+    /**
+     * 判断这笔钱是进还是出。顺序即优先级，理由写在各条注释里：
+     * 1. 退款：付款页不会出现「退款」；
+     * 2. 收款成功/已收款这类完整的收款短语：同理；
+     * 3. 硬支出证据：有「支付成功」「实付」就一定是支出；
+     * 4. 剩余进账词（入账/工资/转入…）：银行短信、工资代发走这条。
+     */
     private fun isIncome(joined: String): Boolean {
-        if (joined.contains("支付成功") || joined.contains("付款成功") || joined.contains("已支付")) return false
-        return hasAny(joined, INCOME_KW)
+        if (hasAny(joined, REFUND_KW)) return true
+        if (hasAny(joined, COLLECT_KW)) return true
+        if (hasAny(joined, EXPENSE_KW)) return false
+        return hasAny(joined, GENERIC_INCOME_KW)
     }
 
     private fun hasAny(text: String, keys: List<String>): Boolean = keys.any { text.contains(it) }

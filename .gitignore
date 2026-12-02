@@ -10,6 +10,8 @@ captures/
 *.aab
 *.keystore
 *.jks
+# 例外：项目统一签名文件，必须入库，否则两台电脑签出的包无法互相覆盖升级
+!app/local.keystore
 .DS_Store
 .tooling/
 
