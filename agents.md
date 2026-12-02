@@ -104,6 +104,15 @@ git checkout -b feature/<简短英文描述>
 | 别名 | `qingji` |
 | storePassword / keyPassword | `qingji1234` |
 | 算法 | RSA 2048，有效期 30 年 |
+| SHA-1 指纹 | `8C:69:20:44:DC:57:4C:5B:4E:C3:6A:8D:53:C5:AE:E4:79:EC:5E:89` |
+
+构建前可以核对签名是不是同一份：
+
+```bash
+keytool -list -v -keystore app/local.keystore -storepass qingji1234 -alias qingji | grep SHA1
+```
+
+指纹与上表不一致说明文件被换过，**不要继续构建发版**，否则又要卸载重装。
 
 规则：
 
