@@ -353,7 +353,8 @@ private fun TxRow(tx: Tx, onClick: () -> Unit) {
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                "${tx.category} · ${tx.source} · ${TimeUtil.timeLabel(tx.ts)}",
+                if (tx.merchant.isBlank()) "${tx.source} · ${TimeUtil.timeLabel(tx.ts)}"
+                else "${tx.category} · ${tx.source} · ${TimeUtil.timeLabel(tx.ts)}",
                 fontSize = 10.5.sp,
                 color = C.ink3,
                 maxLines = 1,

@@ -195,7 +195,7 @@ fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDismiss: () -> Unit) {
                                 App.repo.update(
                                     edit.copy(
                                         amountCents = cents,
-                                        merchant = merchant.ifBlank { category },
+                                        merchant = merchant.trim(),
                                         category = category
                                     )
                                 )
@@ -204,7 +204,7 @@ fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDismiss: () -> Unit) {
                                     Tx(
                                         amountCents = cents,
                                         income = false,
-                                        merchant = merchant.ifBlank { category },
+                                        merchant = merchant.trim(),
                                         category = category,
                                         source = "手动",
                                         ts = System.currentTimeMillis(),
