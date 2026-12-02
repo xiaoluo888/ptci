@@ -2,6 +2,7 @@ package com.qingji.app.ui
 
 import android.content.Context
 import android.content.Intent
+import com.qingji.app.BuildConfig
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -233,7 +234,7 @@ fun SettingsScreen(
         Card {
             Row(Modifier.padding(vertical = 6.dp)) {
                 Text("版本", fontSize = 13.sp, color = C.ink2, modifier = Modifier.weight(1f))
-                Text("1.0", fontSize = 13.sp, color = C.ink3)
+                Text(BuildConfig.VERSION_NAME, fontSize = 13.sp, color = C.ink3)
             }
             Spacer(Modifier.height(6.dp))
             Text(

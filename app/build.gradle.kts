@@ -13,7 +13,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = 1
-        versionName = "1.0"
+        versionName = "1.0.0"
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -33,7 +33,13 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            if (localKs.exists()) signingConfig = signingConfigs.getByName("local")
+            // 没有 local.keystore 时回退到 debug 签名，保证 release 包始终可安装；
+            // 但换了签名就无法覆盖升级，所以官方发布包必须用同一个 keystore 签。
+            signingConfig = if (localKs.exists()) {
+                signingConfigs.getByName("local")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
         debug {
             if (localKs.exists()) signingConfig = signingConfigs.getByName("local")
@@ -45,7 +51,16 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    lint {
+        // lintVital 会额外拉一堆 maven 依赖，网络不稳时直接卡死打包；
+        // 发版走 assembleRelease，静态检查单独用 ./gradlew lint 跑。
+        checkReleaseBuilds = false
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
 
     packaging {

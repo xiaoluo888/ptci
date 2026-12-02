@@ -56,16 +56,22 @@
 ./gradlew :app:testDebugUnitTest
 ```
 
+## 下载安装
+
+不想自己编译就去 [Releases](https://github.com/xiaoluo888/ptci/releases) 下 `qingji-1.0.0.apk`，传到手机上点开安装。系统会提示「未知来源」，允许一次即可。
+
+装完第一次打开，按页面引导依次开启：悬浮窗 → 无障碍服务 → 通知权限。小米 / 华为 / OPPO 的额外设置见下面「需要的权限」。
+
 ## 构建
 
 需要 JDK 17 与 Android SDK 34（compileSdk 34）。
 
 ```bash
-./gradlew assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleRelease
+adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-签名：如果 `app/local.keystore` 存在就用它签名，不存在则回退到默认 debug 签名。仓库里不带密钥。
+签名：如果 `app/local.keystore` 存在就用它签名，不存在则回退到默认 debug 签名（包能装，但和官方包签名不同，无法覆盖升级）。仓库里不带密钥。
 
 ## 需要的权限
 
