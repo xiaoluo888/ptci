@@ -225,7 +225,7 @@ fun SettingsScreen(perms: PermState, onBack: () -> Unit) {
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "即记不联网、不申请网络权限，所有记录都在本机数据库里。识别用的正则与分类规则也全在本地跑。",
+                "轻记不联网、不申请网络权限，所有记录都在本机数据库里。识别用的正则与分类规则也全在本地跑。",
                 fontSize = 11.5.sp,
                 color = C.ink3,
                 lineHeight = 18.sp

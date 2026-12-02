@@ -65,7 +65,7 @@ data class CardDraft(
     val raw: String = ""
 )
 
-private enum class Phase { Counting, Saving, Done, Duplicate, Manual }
+private enum class Phase { Counting, Confirm, Saving, Done, Duplicate, Manual }
 
 @Composable
 fun ConfirmCardHost(
@@ -77,7 +77,15 @@ fun ConfirmCardHost(
     onManual: () -> Unit,
     onClose: () -> Unit
 ) {
-    var phase by remember { mutableStateOf(if (draft == null) Phase.Manual else Phase.Counting) }
+    var phase by remember {
+        mutableStateOf(
+            when {
+                draft == null -> Phase.Manual
+                draft.confidence < 55 -> Phase.Confirm
+                else -> Phase.Counting
+            }
+        )
+    }
     var category by remember { mutableStateOf(draft?.category ?: "其他") }
     var progress by remember { mutableFloatStateOf(1f) }
     var savedId by remember { mutableLongStateOf(-1L) }
@@ -142,6 +150,7 @@ fun ConfirmCardHost(
                     phase = phase,
                     progress = progress,
                     secondsLeft = secondsLeft,
+                    onConfirm = { phase = Phase.Saving },
                     onUndo = {
                         val id = savedId
                         scope.launch {
@@ -238,6 +247,7 @@ private fun BottomBar(
     phase: Phase,
     progress: Float,
     secondsLeft: Int,
+    onConfirm: () -> Unit,
     onUndo: () -> Unit,
     onEdit: () -> Unit,
     onCancel: () -> Unit
@@ -280,6 +290,38 @@ private fun BottomBar(
                             .clickable { onCancel() }
                             .padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
                     )
+                }
+            }
+
+            Phase.Confirm -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "金额不太确定，确认一下",
+                        fontSize = 11.sp,
+                        color = C.warn,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        "取消",
+                        fontSize = 13.sp,
+                        color = C.ink2,
+                        modifier = Modifier
+                            .clickable { onCancel() }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                    Box(
+                        Modifier
+                            .background(C.accent, RoundedCornerShape(9.dp))
+                            .clickable { onConfirm() }
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            "保存",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = androidx.compose.ui.graphics.Color.White
+                        )
+                    }
                 }
             }
 

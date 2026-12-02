@@ -130,9 +130,11 @@ fun Root(seed: DraftSeed?) {
     var tab by remember { mutableIntStateOf(0) }
     var sheet by remember { mutableStateOf<DraftSeed?>(seed) }
     var sheetOpen by remember { mutableStateOf(seed != null) }
+    var editing by remember { mutableStateOf<com.qingji.app.data.Tx?>(null) }
     val perms = rememberPermState()
 
     val openSheet: (DraftSeed?) -> Unit = {
+        editing = null
         sheet = it
         sheetOpen = true
     }
@@ -153,7 +155,12 @@ fun Root(seed: DraftSeed?) {
                     0 -> HomeScreen(
                         perms = perms,
                         onOpenSettings = { tab = 2 },
-                        onAdd = { openSheet(null) }
+                        onAdd = { openSheet(null) },
+                        onEdit = { tx ->
+                            editing = tx
+                            sheet = null
+                            sheetOpen = true
+                        }
                     )
                     1 -> StatsScreen()
                     else -> SettingsScreen(perms = perms, onBack = { tab = 0 })
@@ -164,9 +171,11 @@ fun Root(seed: DraftSeed?) {
         if (sheetOpen) {
             AddSheet(
                 seed = sheet,
+                edit = editing,
                 onDismiss = {
                     sheetOpen = false
                     sheet = null
+                    editing = null
                 }
             )
         }

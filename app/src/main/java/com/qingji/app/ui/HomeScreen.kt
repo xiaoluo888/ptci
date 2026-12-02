@@ -50,7 +50,8 @@ private val PERIODS = listOf("今日", "本周", "本月")
 fun HomeScreen(
     perms: PermState,
     onOpenSettings: () -> Unit,
-    onAdd: () -> Unit
+    onAdd: () -> Unit,
+    onEdit: (Tx) -> Unit
 ) {
     var period by remember { mutableIntStateOf(2) }
     val now = remember { System.currentTimeMillis() }
@@ -113,7 +114,7 @@ fun HomeScreen(
                     DayHeader(list)
                 }
                 items(list, key = { it.id }) { tx ->
-                    TxRow(tx)
+                    TxRow(tx) { onEdit(tx) }
                 }
             }
         }
@@ -320,10 +321,11 @@ private fun DayHeader(list: List<Tx>) {
 }
 
 @Composable
-private fun TxRow(tx: Tx) {
+private fun TxRow(tx: Tx, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
+            .clickable { onClick() }
             .padding(horizontal = 20.dp)
             .padding(vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically

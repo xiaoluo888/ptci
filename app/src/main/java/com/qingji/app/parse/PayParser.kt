@@ -30,9 +30,16 @@ object PayParser {
     private val NEG_NEAR = listOf(
         "余额", "红包", "优惠", "立减", "折扣", "手续费", "积分", "额度", "可用", "免密",
         "限额", "扣款顺序", "账单", "上月", "累计", "剩余", "单号", "订单号", "交易号",
-        "编号", "卡号", "尾号", "时间", "到期", "年费", "免费"
+        "编号", "卡号", "尾号", "时间", "到期", "年费", "免费",
+        "公积金", "收益", "理财", "利息", "返现", "返利", "预估", "参考", "上限", "广告"
     )
     private val SUCCESS = listOf("支付成功", "付款成功", "交易成功", "已完成", "已支付", "收款成功")
+
+    /** 只有在这些语境出现时，才认为这一页“确实是一笔钱的收付” */
+    private val STRONG_CTX = listOf(
+        "实付", "支付金额", "付款金额", "交易金额", "订单金额", "合计", "应付",
+        "收款方", "付款给", "转账给", "扣款成功", "消费", "已付款", "支付完成"
+    )
 
     private val MERCHANT_LABELS = listOf(
         "商户全称", "商户名称", "商家名称", "收款方", "收款人", "对方", "付款给", "转账给", "商户"
@@ -47,6 +54,11 @@ object PayParser {
 
     private val INCOME_KW = listOf("退款成功", "已退款", "退款到账", "收款成功", "已到账", "收到转账", "收入", "入账")
 
+    /** 「2小时前」「刚刚」「15:04」这类时间文案不能当商户名 */
+    private val TIME_LIKE = Regex(
+        """^(刚刚|(\d+\s*(秒|分钟|分|小时|天|周|个月)前)|(今天|昨天|前天).*|(\d{1,2}[:：]\d{2}).*|(\d{1,2}月\d{1,2}日).*)$"""
+    )
+
     // ---------------------------------------------------------------- 入口
 
     fun parse(lines: List<String>, pkg: String, prefs: Prefs? = null): Result? {
@@ -56,6 +68,12 @@ object PayParser {
         val joined = clean.joinToString(" ")
         val cand = pickAmount(clean) ?: return null
         if (cand.cents <= 0) return null
+
+        // 关键闸门：支付页一定有“成功/实付/收款方”这类语境。
+        // 首页资讯、收益展示里的数字很像金额，但语境对不上，宁可让用户手动记。
+        val strongCtx = hasAny(joined, SUCCESS) || hasAny(joined, STRONG_CTX)
+        val amountScore = cand.score + if (strongCtx) 10 else 0
+        if (amountScore < 16) return null
 
         val income = isIncome(joined)
         val merchant = pickMerchant(clean, cand.lineIndex) ?: fallbackMerchant(pkg, prefs)
@@ -67,8 +85,8 @@ object PayParser {
         }
 
         var confidence = 40
-        if (cand.score >= 18) confidence += 25
-        if (cand.score >= 26) confidence += 15
+        if (amountScore >= 18) confidence += 25
+        if (amountScore >= 26) confidence += 15
         if (merchant.isNotBlank() && merchant != source) confidence += 15
         if (income) confidence -= 10
 
@@ -119,8 +137,10 @@ object PayParser {
 
             var s = base
             if (num.contains('.')) s += 4
-            if (hasAny(line, PLUS_NEAR)) s += 8
-            if (hasAny(line, NEG_NEAR)) s -= 16
+            // 只看数字前后一小段，避免「消费28元，余额8000元」这类长句互相污染
+            val near = nearText(line, m.range.first, m.range.last)
+            if (hasAny(near, PLUS_NEAR)) s += 8
+            if (hasAny(near, NEG_NEAR)) s -= 16
             if (line.length <= 12) s += 4
             if (line.length > 30) s -= 4
             if (hasAny(lines.getOrNull(index - 1) ?: "", SUCCESS)) s += 4
@@ -135,6 +155,26 @@ object PayParser {
         if (d.isNaN() || d.isInfinite()) return null
         return Math.round(d * 100)
     }
+
+    /** 取数字附近的一小段作为语境，遇到逗号句号就截断，避免「消费28元,余额8000元」互相污染 */
+    private fun nearText(line: String, start: Int, end: Int): String {
+        var a = start
+        var steps = 0
+        while (a > 0 && steps < 12 && !isSep(line[a - 1])) {
+            a--
+            steps++
+        }
+        var b = end + 1
+        steps = 0
+        while (b < line.length && steps < 4 && !isSep(line[b - 1])) {
+            b++
+            steps++
+        }
+        return line.substring(a, b)
+    }
+
+    private fun isSep(c: Char): Boolean =
+        c == ',' || c == '，' || c == '。' || c == ';' || c == '；' || c == '、' || c == '|'
 
     // ---------------------------------------------------------------- 商户
 
@@ -165,6 +205,7 @@ object PayParser {
     private fun looksLikeName(s: String): Boolean {
         val t = s.trim()
         if (t.length < 2 || t.length > 30) return false
+        if (TIME_LIKE.matches(t)) return false
         if (t.all { it.isDigit() || it == '.' || it == ',' || it == '-' || it == ':' }) return false
         if (t.count { it.isDigit() } > t.length / 2) return false
         if (NOT_NAME.any { t == it || (t.startsWith(it) && t.length <= it.length + 1) }) return false

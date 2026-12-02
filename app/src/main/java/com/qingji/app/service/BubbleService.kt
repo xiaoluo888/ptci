@@ -77,7 +77,7 @@ class BubbleService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val n: Notification = Notification.Builder(this, App.CHANNEL_QUIET)
-            .setContentTitle("即记正在守候")
+            .setContentTitle("轻记正在守候")
             .setContentText("付款完成时点一下悬浮球")
             .setSmallIcon(R.drawable.ic_stat)
             .setContentIntent(open)
@@ -105,12 +105,13 @@ class BubbleService : Service() {
             size, size,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = screenWidth() - size - dp(6)
-            y = screenHeight() / 2
+            y = (screenHeight() - size) / 2
         }
         v.alpha = App.prefs.ballAlpha / 100f
         v.visibility = if (shouldShowBall(currentPkg)) View.VISIBLE else View.GONE
@@ -160,7 +161,10 @@ class BubbleService : Service() {
 
     fun handleForegroundApp(pkg: String) {
         currentPkg = pkg
-        setBallVisible(shouldShowBall(pkg))
+        if (ball == null && Settings.canDrawOverlays(this)) addBall()
+        val show = shouldShowBall(pkg)
+        android.util.Log.d("QingJi", "foreground=$pkg show=$show")
+        setBallVisible(show)
     }
 
     fun handleSelfForeground(front: Boolean) {
@@ -464,6 +468,11 @@ class BubbleService : Service() {
             if (!App.prefs.notifyOn) return
             val res = PayParser.parse(lines, pkg, App.prefs) ?: return
             if (res.confidence < 55) return
+            // 服务活着就让用户看一眼再入账；服务被系统清掉才静默补记，避免丢账
+            instance?.let {
+                it.showCard(res, pkg)
+                return
+            }
             val now = System.currentTimeMillis()
             val tx = Tx(
                 amountCents = res.amountCents,

@@ -48,15 +48,16 @@ private val AMOUNT_RE = Regex("^\\d{0,7}(\\.\\d{0,2})?$")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddSheet(seed: DraftSeed?, onDismiss: () -> Unit) {
+fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDismiss: () -> Unit) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
 
+    val seedCents = edit?.amountCents ?: seed?.cents
     var amount by remember {
-        mutableStateOf(seed?.let { String.format(java.util.Locale.CHINA, "%.2f", it.cents / 100.0) } ?: "")
+        mutableStateOf(seedCents?.let { String.format(java.util.Locale.CHINA, "%.2f", it / 100.0) } ?: "")
     }
-    var merchant by remember { mutableStateOf(seed?.merchant.orEmpty()) }
-    var category by remember { mutableStateOf(seed?.category ?: "餐饮") }
+    var merchant by remember { mutableStateOf(edit?.merchant ?: seed?.merchant.orEmpty()) }
+    var category by remember { mutableStateOf(edit?.category ?: seed?.category ?: "餐饮") }
 
     val cents = Fmt.parseYuan(amount) ?: 0L
     val canSave = cents > 0
@@ -75,7 +76,11 @@ fun AddSheet(seed: DraftSeed?, onDismiss: () -> Unit) {
                 .navigationBarsPadding()
         ) {
             Text(
-                if (seed != null) "修改这一笔" else "记一笔",
+                when {
+                    edit != null -> "改这一笔"
+                    seed != null -> "修改这一笔"
+                    else -> "记一笔"
+                },
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Medium,
                 color = C.ink
@@ -184,18 +189,29 @@ fun AddSheet(seed: DraftSeed?, onDismiss: () -> Unit) {
                         RoundedCornerShape(14.dp)
                     )
                     .clickable(enabled = canSave) {
-                        val tx = Tx(
-                            amountCents = cents,
-                            income = false,
-                            merchant = merchant.ifBlank { category },
-                            category = category,
-                            source = "手动",
-                            ts = System.currentTimeMillis(),
-                            auto = false
-                        )
                         if (merchant.isNotBlank()) App.prefs.learnCategory(merchant, category)
                         scope.launch {
-                            App.repo.add(tx)
+                            if (edit != null) {
+                                App.repo.update(
+                                    edit.copy(
+                                        amountCents = cents,
+                                        merchant = merchant.ifBlank { category },
+                                        category = category
+                                    )
+                                )
+                            } else {
+                                App.repo.add(
+                                    Tx(
+                                        amountCents = cents,
+                                        income = false,
+                                        merchant = merchant.ifBlank { category },
+                                        category = category,
+                                        source = "手动",
+                                        ts = System.currentTimeMillis(),
+                                        auto = false
+                                    )
+                                )
+                            }
                             onDismiss()
                         }
                     }
@@ -208,6 +224,24 @@ fun AddSheet(seed: DraftSeed?, onDismiss: () -> Unit) {
                     fontWeight = FontWeight.Medium,
                     color = if (canSave) androidx.compose.ui.graphics.Color.White else C.ink3
                 )
+            }
+
+            if (edit != null) {
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            scope.launch {
+                                App.repo.remove(edit.id)
+                                onDismiss()
+                            }
+                        }
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("删除这一笔", fontSize = 13.sp, color = C.warn)
+                }
             }
 
             Spacer(Modifier.height(24.dp))

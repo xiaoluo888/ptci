@@ -29,6 +29,19 @@ class PayNotificationListener : NotificationListenerService() {
         // 微信聊天消息噪声太大，只认支付/收款助手的通知
         if (pkg == "com.tencent.mm" && !title.contains("支付") && !title.contains("收款")) return
 
+        val joined = lines.joinToString(" ")
+        // 必须真的像一笔收付，否则「京豆过期」「优惠券到账」全会被当成消费
+        val payWords = listOf(
+            "支付成功", "付款成功", "消费", "扣款", "支出", "已付款", "交易成功",
+            "到账", "退款", "收款", "实付", "订单支付", "银行卡"
+        )
+        if (payWords.none { joined.contains(it) }) return
+        val noise = listOf(
+            "过期", "即将", "优惠券", "领券", "红包", "推荐", "签到",
+            "京豆", "积分", "秒杀", "降价", "物流", "发货", "评价", "邀请", "抽奖"
+        )
+        if (noise.any { joined.contains(it) }) return
+
         BubbleService.fromNotification(pkg, lines)
     }
 }

@@ -1,6 +1,9 @@
 package com.qingji.app.service
 
 import android.accessibilityservice.AccessibilityService
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -16,18 +19,55 @@ class PayAccessibilityService : AccessibilityService() {
     private var lastSnapshotAt = 0L
     private var lastSnapshotPkg = ""
     private var lastCaptureAt = 0L
+    private var lastTopPkg = ""
+
+    private val main = Handler(Looper.getMainLooper())
+
+    /**
+     * 事件不一定每次都送到（部分厂商系统会吞掉转发），
+     * 所以补一条轻量轮询：直接看最上层应用窗口属于哪个包。
+     */
+    private val pollTop = object : Runnable {
+        override fun run() {
+            try {
+                val top = windows
+                    ?.asSequence()
+                    ?.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                    ?.maxByOrNull { it.layer }
+                    ?.root
+                    ?.packageName
+                    ?.toString()
+                if (!top.isNullOrEmpty()) {
+                    val pkg = top.substringBefore(':')
+                    if (pkg != lastTopPkg) {
+                        lastTopPkg = pkg
+                        if (pkg != packageName) {
+                            Log.d(TAG, "top -> $pkg")
+                            BubbleService.onForegroundApp(pkg)
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+            main.postDelayed(this, 700)
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        main.removeCallbacks(pollTop)
+        main.postDelayed(pollTop, 300)
+        Log.d(TAG, "connected")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val pkg = event?.packageName?.toString() ?: return
+        val raw = event?.packageName?.toString() ?: return
+        val pkg = raw.substringBefore(':')
+        if (pkg == packageName) return
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             BubbleService.onForegroundApp(pkg)
         }
-        if (pkg == packageName) return
         if (!App.prefs.isWatched(pkg)) return
 
         val now = System.currentTimeMillis()
@@ -41,6 +81,7 @@ class PayAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         instance = null
+        main.removeCallbacks(pollTop)
         super.onDestroy()
     }
 
@@ -96,6 +137,8 @@ class PayAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        private const val TAG = "QingJi"
+
         @Volatile
         var instance: PayAccessibilityService? = null
             private set
