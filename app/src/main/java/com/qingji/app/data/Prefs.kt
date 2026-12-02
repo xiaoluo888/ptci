@@ -11,7 +11,7 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putBoolean("bubble_on", v).apply()
 
     var onlyPayApps: Boolean
-        get() = sp.getBoolean("only_pay_apps", true)
+        get() = sp.getBoolean("only_pay_apps", false)
         set(v) = sp.edit().putBoolean("only_pay_apps", v).apply()
 
     var notifyOn: Boolean

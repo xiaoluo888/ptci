@@ -135,15 +135,20 @@ class BubbleService : Service() {
         ballParams = null
     }
 
+    /** 显示规则只有一个入口，避免各处判断不一致 */
     private fun shouldShowBall(pkg: String): Boolean {
+        // 关掉「只在支付类应用里出现」= 一直显示，桌面和轻记界面上也留着
+        if (!App.prefs.onlyPayApps) return true
         if (pkg == packageName) return false
         // 读屏没连上时无法判断前台是谁，这时宁可显示球（点一下会提示去开权限），
         // 也不要让球凭空消失——那等于整个 App 失效，却看不出原因。
         if (!PayAccessibilityService.isConnected()) return true
-        if (!App.prefs.onlyPayApps) return true
         if (pkg.isEmpty()) return true
         return App.prefs.isWatched(pkg)
     }
+
+    private fun visibleNow(): Boolean =
+        shouldShowBall(currentPkg) && !(selfForeground && App.prefs.onlyPayApps)
 
     private fun setBallVisible(show: Boolean) {
         val v = ball ?: return
@@ -165,15 +170,14 @@ class BubbleService : Service() {
     fun handleForegroundApp(pkg: String) {
         currentPkg = pkg
         if (ball == null && Settings.canDrawOverlays(this)) addBall()
-        // 自己在前台时不显示，避免球压在自家界面上
-        val show = shouldShowBall(pkg) && !selfForeground
+        val show = visibleNow()
         android.util.Log.d("QingJi", "foreground=$pkg show=$show")
         setBallVisible(show)
     }
 
     fun handleSelfForeground(front: Boolean) {
         selfForeground = front
-        setBallVisible(!front && shouldShowBall(currentPkg))
+        setBallVisible(visibleNow())
     }
 
     // ------------------------------------------------------------ 点击识别
