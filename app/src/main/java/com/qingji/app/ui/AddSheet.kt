@@ -57,7 +57,10 @@ fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDismiss: () -> Unit) {
         mutableStateOf(seedCents?.let { String.format(java.util.Locale.CHINA, "%.2f", it / 100.0) } ?: "")
     }
     var merchant by remember { mutableStateOf(edit?.merchant ?: seed?.merchant.orEmpty()) }
-    var category by remember { mutableStateOf(edit?.category ?: seed?.category ?: "餐饮") }
+    var income by remember { mutableStateOf(edit?.income ?: seed?.income ?: false) }
+    var category by remember {
+        mutableStateOf(edit?.category ?: seed?.category ?: if (income) "其他" else "餐饮")
+    }
 
     val cents = Fmt.parseYuan(amount) ?: 0L
     val canSave = cents > 0
@@ -75,16 +78,24 @@ fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDismiss: () -> Unit) {
                 .padding(top = 22.dp)
                 .navigationBarsPadding()
         ) {
-            Text(
-                when {
-                    edit != null -> "改这一笔"
-                    seed != null -> "修改这一笔"
-                    else -> "记一笔"
-                },
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
-                color = C.ink
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    when {
+                        edit != null -> "改这一笔"
+                        seed != null -> "修改这一笔"
+                        else -> "记一笔"
+                    },
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = C.ink,
+                    modifier = Modifier.weight(1f)
+                )
+                DirectionToggle(income) { v ->
+                    income = v
+                    // 收入/支出各有一套分类，切过去时原来的类别可能不存在了
+                    if (category !in CategoryRules.categories(v)) category = "其他"
+                }
+            }
             Spacer(Modifier.height(20.dp))
 
             Row(verticalAlignment = Alignment.Bottom) {
@@ -150,7 +161,7 @@ fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDismiss: () -> Unit) {
                 Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                CategoryRules.ALL.forEach { name ->
+                CategoryRules.categories(income).forEach { name ->
                     val on = name == category
                     Row(
                         Modifier
@@ -195,6 +206,7 @@ fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDismiss: () -> Unit) {
                                 App.repo.update(
                                     edit.copy(
                                         amountCents = cents,
+                                        income = income,
                                         merchant = merchant.trim(),
                                         category = category
                                     )
@@ -203,7 +215,7 @@ fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDismiss: () -> Unit) {
                                 App.repo.add(
                                     Tx(
                                         amountCents = cents,
-                                        income = false,
+                                        income = income,
                                         merchant = merchant.trim(),
                                         category = category,
                                         source = "手动",
@@ -246,5 +258,39 @@ fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDismiss: () -> Unit) {
 
             Spacer(Modifier.height(24.dp))
         }
+    }
+}
+
+/** 支出 / 收入 切换。手动记账默认支出，和过去的习惯保持一致 */
+@Composable
+private fun DirectionToggle(income: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .background(C.lineSoft, RoundedCornerShape(10.dp))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        TogglePill("支出", on = !income) { onChange(false) }
+        TogglePill("收入", on = income) { onChange(true) }
+    }
+}
+
+@Composable
+private fun TogglePill(text: String, on: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .background(
+                if (on) C.surface else androidx.compose.ui.graphics.Color.Transparent,
+                RoundedCornerShape(8.dp)
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 5.dp)
+    ) {
+        Text(
+            text,
+            fontSize = 12.5.sp,
+            color = if (on) C.ink else C.ink3,
+            fontWeight = if (on) FontWeight.Medium else FontWeight.Normal
+        )
     }
 }

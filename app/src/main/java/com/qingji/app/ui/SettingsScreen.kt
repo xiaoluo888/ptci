@@ -73,6 +73,7 @@ fun SettingsScreen(
     var notifyOn by remember { mutableStateOf(App.prefs.notifyOn) }
     var size by remember { mutableFloatStateOf(App.prefs.ballSizeDp.toFloat()) }
     var alpha by remember { mutableFloatStateOf(App.prefs.ballAlpha.toFloat()) }
+    var countdown by remember { mutableFloatStateOf(App.prefs.countdownMs.toFloat().coerceIn(1000f, 10000f)) }
     var confirmClear by remember { mutableStateOf(false) }
 
     Column(
@@ -184,24 +185,36 @@ fun SettingsScreen(
                 App.prefs.notifyOn = v
             }
             Divider()
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("确认倒计时", fontSize = 13.5.sp, color = C.ink)
+            Column(Modifier.padding(vertical = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("确认倒计时", fontSize = 13.5.sp, color = C.ink, modifier = Modifier.weight(1f))
                     Text(
-                        if (App.prefs.countdownMs <= 1200) "几乎立即入账" else "识别后自动入账的等待时间",
-                        fontSize = 11.sp,
-                        color = C.ink3
+                        String.format(Locale.CHINA, "%.1f 秒", countdown / 1000f),
+                        fontSize = 12.5.sp,
+                        color = C.accent
                     )
                 }
+                Spacer(Modifier.height(2.dp))
                 Text(
-                    String.format(Locale.CHINA, "%.1f 秒", App.prefs.countdownMs / 1000.0),
-                    fontSize = 12.5.sp,
-                    color = C.accent
+                    when {
+                        countdown <= 1200f -> "几乎立即入账，不给你反悔的时间"
+                        countdown >= 6000f -> "留足时间，看完再决定要不要改"
+                        else -> "识别后自动入账的等待时间"
+                    },
+                    fontSize = 11.sp,
+                    color = C.ink3
+                )
+                Slider(
+                    value = countdown,
+                    onValueChange = { countdown = it },
+                    onValueChangeFinished = { App.prefs.countdownMs = countdown.toLong() },
+                    valueRange = 1000f..10000f,
+                    steps = 17,
+                    colors = SliderDefaults.colors(
+                        thumbColor = C.accent,
+                        activeTrackColor = C.accent,
+                        inactiveTrackColor = C.lineSoft
+                    )
                 )
             }
         }

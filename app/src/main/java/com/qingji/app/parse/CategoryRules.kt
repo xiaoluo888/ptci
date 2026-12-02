@@ -4,6 +4,11 @@ object CategoryRules {
 
     val ALL = listOf("餐饮", "交通", "购物", "日用", "娱乐", "医疗", "居住", "通讯", "教育", "人情", "其他")
 
+    /** 收入单独一套分类：钱的来路和花法不是一回事，混在一起统计没有意义 */
+    val INCOME = listOf("工资", "奖金", "报销", "退款", "红包", "转账", "投资", "其他")
+
+    fun categories(income: Boolean): List<String> = if (income) INCOME else ALL
+
     private val rules: List<Pair<String, List<String>>> = listOf(
         "餐饮" to listOf(
             "餐", "饭", "食", "菜", "串", "粉", "面馆", "烧烤", "火锅", "烤肉", "咖啡", "星巴克", "瑞幸",
@@ -49,6 +54,32 @@ object CategoryRules {
         if (text.isBlank()) return "其他"
         val t = text.lowercase()
         for ((cat, keys) in rules) {
+            for (k in keys) {
+                if (t.contains(k.lowercase())) return cat
+            }
+        }
+        return "其他"
+    }
+
+    /**
+     * 收入分类。顺序即优先级：
+     * 退款最明确，红包次之（「红包」也常出现在聊天里，但能走到这一步说明已经认出了金额），
+     * 再往后是工资/奖金/报销，投资与兜底的转账。
+     */
+    private val incomeRules: List<Pair<String, List<String>>> = listOf(
+        "退款" to listOf("退款", "退货", "原路退回", "已退回", "撤销"),
+        "红包" to listOf("红包", "压岁钱", "礼金", "打赏", "赞赏"),
+        "工资" to listOf("工资", "薪资", "薪酬", "月薪", "代发", "劳务费"),
+        "奖金" to listOf("奖金", "年终奖", "绩效", "提成", "奖励", "补贴", "津贴"),
+        "报销" to listOf("报销", "差旅", "垫付", "公费"),
+        "投资" to listOf("利息", "收益", "理财", "基金", "分红", "股票", "股息", "国债", "余额宝", "赎回"),
+        "转账" to listOf("转账", "收款", "收到", "转入", "汇款", "入账", "存入")
+    )
+
+    fun classifyIncome(text: String): String {
+        if (text.isBlank()) return "其他"
+        val t = text.lowercase()
+        for ((cat, keys) in incomeRules) {
             for (k in keys) {
                 if (t.contains(k.lowercase())) return cat
             }

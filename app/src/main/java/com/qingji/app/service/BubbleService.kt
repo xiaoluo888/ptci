@@ -332,6 +332,7 @@ class BubbleService : Service() {
                 putExtra(MainActivity.EXTRA_DRAFT_CENTS, draft.cents)
                 putExtra(MainActivity.EXTRA_DRAFT_MERCHANT, draft.merchant)
                 putExtra(MainActivity.EXTRA_DRAFT_CATEGORY, draft.category)
+                putExtra(MainActivity.EXTRA_DRAFT_INCOME, draft.income)
             }
         }
         try {
