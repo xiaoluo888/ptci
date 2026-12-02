@@ -108,7 +108,6 @@ class BubbleService : Service() {
             size, size,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -118,7 +117,11 @@ class BubbleService : Service() {
         }
         val showNow = visibleNow()
         ballShown = showNow
-        lp.alpha = if (showNow) App.prefs.ballAlpha / 100f else 0f
+        // 窗口 alpha 必须恒为 1。Android 12+ 会把 alpha < 0.8 的 overlay 窗口
+        // 判定成不可信窗口，触摸事件被 InputDispatcher 直接丢弃——球看得见却点不动。
+        // 视觉透明度改由 BallView 自己绘制时控制，不参与窗口合成。
+        lp.alpha = 1f
+        v.visualAlpha = if (showNow) App.prefs.ballAlpha / 100f else 0f
         if (!showNow) {
             lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         }
@@ -161,10 +164,8 @@ class BubbleService : Service() {
         val lp = ballParams ?: return
         if (show == ballShown) return
         ballShown = show
-        // 直接改窗口参数：不走 View 的 visibility/属性动画。
-        // 后者会触发 requestLayout，在悬浮窗这种独立窗口上容易把主线程的
-        // 布局回调卡住，之后消息队列整个停摆，球就再也不更新了。
-        lp.alpha = if (show) App.prefs.ballAlpha / 100f else 0f
+        // 同 addBall：窗口 alpha 不动，只改自绘透明度，避免触发不可信窗口拦截
+        v.visualAlpha = if (show) App.prefs.ballAlpha / 100f else 0f
         lp.flags = if (show) {
             lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         } else {
@@ -369,6 +370,13 @@ class BubbleService : Service() {
         private val fg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFAF9F6.toInt() }
         private val rect = RectF()
 
+        /** 视觉透明度：画的时候才应用，不碰窗口 alpha，否则 Android 12+ 会吞掉触摸 */
+        var visualAlpha = 1f
+            set(v) {
+                field = v.coerceIn(0f, 1f)
+                invalidate()
+            }
+
         private var downX = 0f
         private var downY = 0f
         private var startX = 0
@@ -377,6 +385,9 @@ class BubbleService : Service() {
         private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
 
         override fun onDraw(canvas: Canvas) {
+            val a = (visualAlpha * 255).toInt().coerceIn(0, 255)
+            bg.alpha = a
+            fg.alpha = a
             val cx = width / 2f
             val cy = height / 2f
             val r = minOf(width, height) / 2f * 0.96f
@@ -413,7 +424,9 @@ class BubbleService : Service() {
                     val dy = (e.rawY - downY).toInt()
                     if (!dragging && (abs(dx) > slop || abs(dy) > slop)) dragging = true
                     if (dragging) {
-                        lp.x = (startX + dx).coerceIn(-width / 3, screenWidth() - width * 2 / 3)
+                        // 不允许拖出屏幕：窗口一旦越界，部分 ROM 会把触摸热区裁掉，
+                        // 球还在但点不动。贴边由 snapToEdge 负责。
+                        lp.x = (startX + dx).coerceIn(0, (screenWidth() - width).coerceAtLeast(0))
                         lp.y = (startY + dy).coerceIn(0, (screenHeight() - height).coerceAtLeast(0))
                         try {
                             wm.updateViewLayout(this, lp)

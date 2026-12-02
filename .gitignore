@@ -12,3 +12,7 @@ captures/
 *.jks
 .DS_Store
 .tooling/
+
+# 本地工作区数据
+.workbuddy-ai/
+dist/
