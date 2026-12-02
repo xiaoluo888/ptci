@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import com.qingji.app.data.AppDb
 import com.qingji.app.data.Prefs
 import com.qingji.app.data.Repo
+import com.qingji.app.util.Trace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -18,6 +19,7 @@ class App : Application() {
         instance = this
         prefs = Prefs(this)
         repo = Repo(AppDb.build(this).txDao())
+        Trace.init(this)
         ensureChannels()
     }
 

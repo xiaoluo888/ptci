@@ -30,6 +30,7 @@ import com.qingji.app.App
 import com.qingji.app.R
 import com.qingji.app.data.Tx
 import com.qingji.app.parse.PayParser
+import kotlinx.coroutines.launch
 import com.qingji.app.ui.CardDraft
 import com.qingji.app.ui.ConfirmCardHost
 import com.qingji.app.ui.MainActivity
@@ -40,6 +41,7 @@ import kotlin.math.abs
 class BubbleService : Service() {
 
     private lateinit var wm: WindowManager
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var ball: BallView? = null
     private var ballParams: WindowManager.LayoutParams? = null
     private var cardView: ComposeView? = null
@@ -114,10 +116,12 @@ class BubbleService : Service() {
             x = screenWidth() - size - dp(6)
             y = (screenHeight() - size) / 2
         }
-        v.alpha = App.prefs.ballAlpha / 100f
         val showNow = visibleNow()
-        v.visibility = if (showNow) View.VISIBLE else View.GONE
         ballShown = showNow
+        lp.alpha = if (showNow) App.prefs.ballAlpha / 100f else 0f
+        if (!showNow) {
+            lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
         v.setOnClickListener { onBallTap() }
         try {
             wm.addView(v, lp)
@@ -154,18 +158,21 @@ class BubbleService : Service() {
 
     private fun setBallVisible(show: Boolean) {
         val v = ball ?: return
+        val lp = ballParams ?: return
         if (show == ballShown) return
         ballShown = show
-        val target = App.prefs.ballAlpha / 100f
-        v.animate().cancel()
-        if (show) {
-            v.visibility = View.VISIBLE
-            v.alpha = 0f
-            v.animate().alpha(target).setDuration(180).start()
+        // 直接改窗口参数：不走 View 的 visibility/属性动画。
+        // 后者会触发 requestLayout，在悬浮窗这种独立窗口上容易把主线程的
+        // 布局回调卡住，之后消息队列整个停摆，球就再也不更新了。
+        lp.alpha = if (show) App.prefs.ballAlpha / 100f else 0f
+        lp.flags = if (show) {
+            lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         } else {
-            v.animate().alpha(0f).setDuration(140).withEndAction {
-                if (!ballShown) v.visibility = View.GONE
-            }.start()
+            lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        try {
+            wm.updateViewLayout(v, lp)
+        } catch (_: Throwable) {
         }
     }
 
@@ -173,7 +180,7 @@ class BubbleService : Service() {
         currentPkg = pkg
         if (ball == null && Settings.canDrawOverlays(this)) addBall()
         val show = visibleNow()
-        android.util.Log.d("QingJi", "foreground=$pkg show=$show")
+        com.qingji.app.util.Trace.d("ball pkg=$pkg show=$show self=$selfForeground only=${App.prefs.onlyPayApps}")
         setBallVisible(show)
     }
 
@@ -196,10 +203,13 @@ class BubbleService : Service() {
             showCard(null, "")
             return
         }
-        val lines = svc.readScreenWithLookback()
         val pkg = currentPkg.ifEmpty { lastKnownPackage() }
-        val res = if (lines.isEmpty()) null else PayParser.parse(lines, pkg, App.prefs)
-        showCard(res, pkg)
+        // 读屏要遍历整棵无障碍树，放后台跑，主线程只负责弹卡片
+        App.scope.launch {
+            val lines = svc.readScreenWithLookback()
+            val res = if (lines.isEmpty()) null else PayParser.parse(lines, pkg, App.prefs)
+            mainHandler.post { showCard(res, pkg) }
+        }
     }
 
     private fun lastKnownPackage(): String = currentPkg
