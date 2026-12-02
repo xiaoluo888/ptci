@@ -20,6 +20,7 @@ class PayAccessibilityService : AccessibilityService() {
     private var lastSnapshotPkg = ""
     private var lastCaptureAt = 0L
     private var lastTopPkg = ""
+    private var lastPollWarn = 0L
 
     private val main = Handler(Looper.getMainLooper())
 
@@ -30,7 +31,8 @@ class PayAccessibilityService : AccessibilityService() {
     private val pollTop = object : Runnable {
         override fun run() {
             try {
-                val top = windows
+                val ws = windows
+                val top = ws
                     ?.asSequence()
                     ?.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
                     ?.maxByOrNull { it.layer }
@@ -39,12 +41,19 @@ class PayAccessibilityService : AccessibilityService() {
                     ?.toString()
                 if (!top.isNullOrEmpty()) {
                     val pkg = top.substringBefore(':')
-                    if (pkg != lastTopPkg) {
+                    if (!isTransient(pkg) && pkg != lastTopPkg) {
                         lastTopPkg = pkg
                         if (pkg != packageName) {
                             Log.d(TAG, "top -> $pkg")
-                            BubbleService.onForegroundApp(pkg)
+                            BubbleService.onForegroundApp(pkg, this@PayAccessibilityService)
                         }
+                    }
+                } else {
+                    // windows 或 root 拿不到时不能当成「没有前台应用」，否则球会被误藏
+                    val now = System.currentTimeMillis()
+                    if (now - lastPollWarn > 10_000L) {
+                        lastPollWarn = now
+                        Log.d(TAG, "poll no-top windows=${ws?.size ?: -1}")
                     }
                 }
             } catch (_: Throwable) {
@@ -64,9 +73,14 @@ class PayAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val raw = event?.packageName?.toString() ?: return
         val pkg = raw.substringBefore(':')
-        if (pkg == packageName) return
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            BubbleService.onForegroundApp(pkg)
+        if (pkg.isEmpty() || pkg == packageName) return
+
+        // 不只看 WINDOW_STATE_CHANGED：小程序的支付页是同一个 Activity 内翻页，
+        // 只会发 CONTENT_CHANGED，只靠状态切换会一直认为前台还是上一个 App。
+        if (!isTransient(pkg) && pkg != lastTopPkg) {
+            lastTopPkg = pkg
+            Log.d(TAG, "event -> $pkg type=${event.eventType}")
+            BubbleService.onForegroundApp(pkg, this)
         }
         if (!App.prefs.isWatched(pkg)) return
 
@@ -76,6 +90,13 @@ class PayAccessibilityService : AccessibilityService() {
             trimSnapshot(pkg)
         }
     }
+
+    /** 输入法、系统界面这类包会抢走 event.packageName，不能当成前台 App */
+    private fun isTransient(pkg: String): Boolean =
+        pkg == "com.android.systemui" ||
+            pkg.contains("inputmethod", true) ||
+            pkg.endsWith(".ime") ||
+            pkg == "android"
 
     override fun onInterrupt() = Unit
 

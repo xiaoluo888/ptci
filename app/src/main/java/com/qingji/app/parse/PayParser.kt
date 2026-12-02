@@ -41,9 +41,17 @@ object PayParser {
         "收款方", "付款给", "转账给", "扣款成功", "消费", "已付款", "支付完成"
     )
 
+    // 「商户全称」是发票抬头（四川金拱门食品有限公司），排在后面；
+    // 收款方/商户名称 这类才是你认得的名字（麦当劳）
     private val MERCHANT_LABELS = listOf(
-        "商户全称", "商户名称", "商家名称", "收款方", "收款人", "对方", "付款给", "转账给", "商户"
-    )
+        "收款方", "收款人", "付款给", "转账给", "商户全称", "商户简称", "商户名称", "商家名称", "对方", "商户"
+    ).sortedByDescending { it.length }
+    // 抬头是公司名时，用商品/项目名当品牌名更好认
+    private val BRAND_LABELS = listOf("商品名称", "服务名称", "商品", "项目", "品名")
+        .sortedByDescending { it.length }
+    private val CORPORATE = listOf("公司", "有限", "集团", "商贸", "门市", "分店", "分公司", "经营部", "商行")
+    // 页面标题位上的这些词不是商户名
+    private val BRAND_STOP = listOf("详情", "服务", "会员", "支付", "订单", "账单", "交易", "首页", "完成", "成功", "记录")
     private val LABEL_EXCLUDE = listOf("订单号", "单号", "编号", "备注", "时间", "方式", "状态")
 
     private val NOT_NAME = listOf(
@@ -185,10 +193,10 @@ object PayParser {
                 val rest = line.removePrefix(label).trim().trimStart('：', ':', ' ', '-')
                 if (rest.isNotEmpty()) {
                     if (LABEL_EXCLUDE.any { rest.startsWith(it) }) continue
-                    if (looksLikeName(rest)) return tidy(rest)
+                    if (!isLabelLine(rest) && looksLikeName(rest)) return tidy(preferBrand(tidy(rest), lines))
                 }
                 val next = lines.getOrNull(i + 1)?.trim().orEmpty()
-                if (looksLikeName(next)) return tidy(next)
+                if (!isLabelLine(next) && looksLikeName(next)) return tidy(preferBrand(tidy(next), lines))
             }
         }
         for (j in amountIdx - 1 downTo 0) {
@@ -201,6 +209,39 @@ object PayParser {
         }
         return null
     }
+
+    /** 抓到的是公司抬头（四川金拱门食品有限公司）时，改用品牌名（麦当劳），账单上更好认 */
+    private fun preferBrand(name: String, lines: List<String>): String {
+        if (CORPORATE.none { name.contains(it) }) return name
+
+        // 1) 商品/项目 字段
+        for ((i, line) in lines.withIndex()) {
+            for (label in BRAND_LABELS) {
+                if (!line.startsWith(label)) continue
+                val rest = line.removePrefix(label).trim().trimStart('：', ':', ' ', '-')
+                val cand = rest.ifEmpty { lines.getOrNull(i + 1)?.trim().orEmpty() }
+                if (usableBrand(cand)) return cand
+            }
+        }
+        // 2) 页面顶部那个短标题（小程序交易详情页首行就是品牌名）
+        lines.firstOrNull()?.let { if (usableBrand(it)) return it }
+        return name
+    }
+
+    private fun usableBrand(s: String): Boolean {
+        val t = s.trim()
+        if (t.length !in 2..14) return false
+        if (isLabelLine(t)) return false
+        if (CORPORATE.any { t.contains(it) }) return false
+        if (BRAND_STOP.any { t.endsWith(it) }) return false
+        return looksLikeName(t)
+    }
+
+    /** 「商户全称」这类标签本身不是值 */
+    private fun isLabelLine(s: String): Boolean =
+        MERCHANT_LABELS.any { s.startsWith(it) } ||
+            BRAND_LABELS.any { s.startsWith(it) } ||
+            LABEL_EXCLUDE.any { s.startsWith(it) }
 
     private fun looksLikeName(s: String): Boolean {
         val t = s.trim()

@@ -137,8 +137,11 @@ class BubbleService : Service() {
 
     private fun shouldShowBall(pkg: String): Boolean {
         if (pkg == packageName) return false
+        // 读屏没连上时无法判断前台是谁，这时宁可显示球（点一下会提示去开权限），
+        // 也不要让球凭空消失——那等于整个 App 失效，却看不出原因。
+        if (!PayAccessibilityService.isConnected()) return true
         if (!App.prefs.onlyPayApps) return true
-        if (pkg.isEmpty()) return false
+        if (pkg.isEmpty()) return true
         return App.prefs.isWatched(pkg)
     }
 
@@ -162,7 +165,8 @@ class BubbleService : Service() {
     fun handleForegroundApp(pkg: String) {
         currentPkg = pkg
         if (ball == null && Settings.canDrawOverlays(this)) addBall()
-        val show = shouldShowBall(pkg)
+        // 自己在前台时不显示，避免球压在自家界面上
+        val show = shouldShowBall(pkg) && !selfForeground
         android.util.Log.d("QingJi", "foreground=$pkg show=$show")
         setBallVisible(show)
     }
@@ -455,8 +459,14 @@ class BubbleService : Service() {
             }
         }
 
-        fun onForegroundApp(pkg: String) {
-            instance?.handleForegroundApp(pkg)
+        fun onForegroundApp(pkg: String, ctx: Context? = null) {
+            val inst = instance
+            if (inst != null) {
+                inst.handleForegroundApp(pkg)
+                return
+            }
+            // 悬浮球服务被系统清掉过：读屏还在，就顺手把它拉起来，别让球消失得没道理
+            if (ctx != null) start(ctx)
         }
 
         fun onSelfForeground(front: Boolean) {

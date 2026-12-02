@@ -145,4 +145,59 @@ class PayParserTest {
         assertEquals(1200L, r!!.amountCents)
         assertTrue(r.merchant != "2小时前")
     }
+
+    @Test
+    fun wechatMiniProgramMcDonalds() {
+        // 微信小程序「交易详情」页，真实抓到的文字顺序
+        val r = parse(
+            "麦当劳",
+            "服务",
+            "会员",
+            "交易详情",
+            "-14.90",
+            "麦当劳",
+            "当前状态",
+            "支付成功",
+            "支付时间",
+            "2026年12月02日 12:36:37",
+            "商品",
+            "麦当劳",
+            "商户全称",
+            "四川金拱门食品有限公司",
+            "收单机构",
+            "财付通支付科技有限公司",
+            "支付方式",
+            "建设银行储蓄卡(8453)",
+            "交易单号",
+            "4500000599202612026195781544",
+            pkg = "com.tencent.mm"
+        )
+        assertEquals("parsed=$r", 1490L, r?.amountCents)
+        assertEquals("麦当劳", r?.merchant)
+        assertEquals("餐饮", r?.category)
+    }
+
+    @Test
+    fun corporateNameFallsBackToBrand() {
+        val r = parse(
+            "付款成功",
+            "¥32.50",
+            "商户全称",
+            "北京三快在线科技有限公司",
+            "商品",
+            "美团外卖"
+        )
+        assertEquals("美团外卖", r?.merchant)
+    }
+
+    @Test
+    fun keepCorporateNameWhenNoBrand() {
+        val r = parse(
+            "付款成功",
+            "¥8.00",
+            "商户全称",
+            "上海市黄浦区老张便利店"
+        )
+        assertEquals("上海市黄浦区老张便利店", r?.merchant)
+    }
 }

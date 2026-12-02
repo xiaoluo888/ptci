@@ -152,7 +152,7 @@ private fun Header(period: Int, expense: Long, count: Int, income: Long, onAdd: 
             Text("¥", fontSize = 20.sp, color = C.ink, modifier = Modifier.padding(bottom = 5.dp))
             Spacer(Modifier.width(2.dp))
             Text(
-                Fmt.moneyShort(expense),
+                Fmt.money(expense),
                 fontSize = 38.sp,
                 fontWeight = FontWeight.Medium,
                 color = C.ink,
@@ -165,7 +165,7 @@ private fun Header(period: Int, expense: Long, count: Int, income: Long, onAdd: 
             Text("$count 笔", fontSize = 12.sp, color = C.ink3)
             if (income > 0) {
                 Text("   ·   收入 ", fontSize = 12.sp, color = C.ink3)
-                Text("¥" + Fmt.moneyShort(income), fontSize = 12.sp, color = C.income)
+                Text("¥" + Fmt.money(income), fontSize = 12.sp, color = C.income)
             }
         }
     }
@@ -312,7 +312,7 @@ private fun DayHeader(list: List<Tx>) {
             modifier = Modifier.weight(1f)
         )
         Text(
-            "支出 " + Fmt.moneyShort(total),
+            "支出 " + Fmt.money(total),
             fontSize = 11.sp,
             color = C.ink3,
             style = tabular
