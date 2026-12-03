@@ -21,24 +21,26 @@ android {
         manifestPlaceholders["appLabel"] = "@string/app_name"
     }
 
-    val localKs = file("local.keystore")
-
-    // 密码绝不进仓库：优先读 local.properties（已在 .gitignore），其次读环境变量。
-    // 两者都没有时视为「没有可用签名」，release 回退 debug 签名而不是用空密码去开文件。
-    val ksPassword: String? = run {
-        val p = Properties()
+    // 签名文件与密码都不进仓库。路径与密码都从 local.properties（已忽略）读取，
+    // 也支持环境变量，方便 CI。
+    //
+    // 密钥默认可以放在仓库外：qingji.storeFile 支持绝对路径。放在仓库目录里曾经
+    // 出过事故——git 切换分支时会把未跟踪的 local.keystore 一并删掉，所以推荐放外面。
+    val signProps = Properties().apply {
         val f = rootProject.file("local.properties")
-        if (f.exists()) f.inputStream().use { p.load(it) }
-        (p.getProperty("qingji.storePassword")
-            ?: System.getenv("QINGJI_STORE_PASSWORD"))?.takeIf { it.isNotBlank() }
+        if (f.exists()) f.inputStream().use { load(it) }
     }
-    val hasSigning = localKs.exists() && ksPassword != null
+    val ksFile: File = signProps.getProperty("qingji.storeFile")?.let { file(it) }
+        ?: file("local.keystore")
+    val ksPassword: String? = (signProps.getProperty("qingji.storePassword")
+        ?: System.getenv("QINGJI_STORE_PASSWORD"))?.takeIf { it.isNotBlank() }
+    val hasSigning = ksFile.exists() && ksPassword != null
 
     signingConfigs {
         val pass = ksPassword
-        if (localKs.exists() && pass != null) {
+        if (ksFile.exists() && pass != null) {
             create("local") {
-                storeFile = localKs
+                storeFile = ksFile
                 storePassword = pass
                 keyAlias = "qingji"
                 keyPassword = pass

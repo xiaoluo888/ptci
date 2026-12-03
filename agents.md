@@ -100,7 +100,7 @@ git checkout -b feature/<简短英文描述>
 
 | 项 | 值 |
 | --- | --- |
-| 文件 | `app/local.keystore`（不入库，`*.keystore` 已忽略） |
+| 文件 | **仓库外**，路径由 `local.properties` 的 `qingji.storeFile` 指定（本机为 `~/.android-keys/qingji.keystore`） |
 | 别名 | `qingji` |
 | 密码来源 | `local.properties` 的 `qingji.storePassword`，或环境变量 `QINGJI_STORE_PASSWORD` |
 | 算法 | RSA 2048，有效期 30 年 |
@@ -118,10 +118,11 @@ keytool -list -v -keystore app/local.keystore -alias qingji | grep SHA1
 规则：
 
 1. **绝对不要在各自电脑上重新生成 keystore。** 签名不同的包无法覆盖安装，只能卸载重装，等于丢数据。
-2. 新机器接入时，把 `local.keystore` 拷到 `app/`，再在 `local.properties` 里补一行 `qingji.storePassword=<密码>`。两个文件都通过线下渠道（网盘、密码管理器）同步，**永远不要提交**。
-3. 换电脑 / 重装系统后，先确认指纹与上表一致，再开始构建。
-4. 密码只存在于 `local.properties` 与环境变量里。`local.properties` 已被 `.gitignore` 忽略，任何人都不该把它贴进聊天记录、issue 或提交信息。
-5. 若签名文件丢失，只能生成新密钥并卸载重装一次（历史账目会丢）。**请务必在仓库之外保留备份。**
+2. 新机器接入时，把密钥文件放到仓库**外面**（例如 `~/.android-keys/qingji.keystore`，权限 600），再在 `local.properties` 补两行：`qingji.storeFile=<绝对路径>`、`qingji.storePassword=<密码>`。两个文件都通过线下渠道同步，**永远不要提交**。
+3. **不要把密钥放进仓库目录。** 它一旦被 `git rm --cached` 后，切换分支会让 git 把它当未跟踪文件删掉（本项目踩过，靠备份才救回来）。
+4. 换电脑 / 重装系统后，先确认指纹与上表一致，再开始构建。
+5. 密码只存在于 `local.properties` 与环境变量里。`local.properties` 已被 `.gitignore` 忽略，任何人都不该把它贴进聊天记录、issue 或提交信息。
+6. 若签名文件丢失，只能生成新密钥并卸载重装一次（历史账目会丢）。**请务必在仓库之外保留备份。**
 
 无可用签名时 `release` 会回退到 debug 签名，仅作应急，**不要用它发版**。
 
