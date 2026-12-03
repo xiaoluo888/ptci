@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -21,13 +23,25 @@ android {
 
     val localKs = file("local.keystore")
 
+    // 密码绝不进仓库：优先读 local.properties（已在 .gitignore），其次读环境变量。
+    // 两者都没有时视为「没有可用签名」，release 回退 debug 签名而不是用空密码去开文件。
+    val ksPassword: String? = run {
+        val p = Properties()
+        val f = rootProject.file("local.properties")
+        if (f.exists()) f.inputStream().use { p.load(it) }
+        (p.getProperty("qingji.storePassword")
+            ?: System.getenv("QINGJI_STORE_PASSWORD"))?.takeIf { it.isNotBlank() }
+    }
+    val hasSigning = localKs.exists() && ksPassword != null
+
     signingConfigs {
-        if (localKs.exists()) {
+        val pass = ksPassword
+        if (localKs.exists() && pass != null) {
             create("local") {
                 storeFile = localKs
-                storePassword = "qingji1234"
+                storePassword = pass
                 keyAlias = "qingji"
-                keyPassword = "qingji1234"
+                keyPassword = pass
             }
         }
     }
@@ -35,16 +49,16 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            // 没有 local.keystore 时回退到 debug 签名，保证 release 包始终可安装；
-            // 但换了签名就无法覆盖升级，所以官方发布包必须用同一个 keystore 签。
-            signingConfig = if (localKs.exists()) {
+            // 没有可用签名时回退 debug，保证包能装；但换签名就无法覆盖升级，
+            // 官方发布包必须用同一份 keystore 签。
+            signingConfig = if (hasSigning) {
                 signingConfigs.getByName("local")
             } else {
                 signingConfigs.getByName("debug")
             }
         }
         debug {
-            if (localKs.exists()) signingConfig = signingConfigs.getByName("local")
+            if (hasSigning) signingConfig = signingConfigs.getByName("local")
         }
         // 开发自测专用变体：独立包名，可与稳定版共存，账本数据互不影响。
         // 日常验证新功能一律装这个，别拿真实账本做实验。
@@ -53,7 +67,7 @@ android {
             applicationIdSuffix = ".dev"
             versionNameSuffix = "-DEV"
             manifestPlaceholders["appLabel"] = "轻记 DEV"
-            signingConfig = if (localKs.exists()) {
+            signingConfig = if (hasSigning) {
                 signingConfigs.getByName("local")
             } else {
                 signingConfigs.getByName("debug")

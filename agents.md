@@ -96,20 +96,21 @@ git checkout -b feature/<简短英文描述>
 
 ## 4. 签名（两台电脑开发的关键）
 
-**本仓库固定使用 `app/local.keystore` 一份签名，两台电脑共用同一份文件。**
+**签名文件 `app/local.keystore` 不入库，密码也不入库。** 两台电脑各自持有同一份文件与同一个密码，靠线下同步。
 
 | 项 | 值 |
 | --- | --- |
-| 文件 | `app/local.keystore` |
+| 文件 | `app/local.keystore`（不入库，`*.keystore` 已忽略） |
 | 别名 | `qingji` |
-| storePassword / keyPassword | `qingji1234` |
+| 密码来源 | `local.properties` 的 `qingji.storePassword`，或环境变量 `QINGJI_STORE_PASSWORD` |
 | 算法 | RSA 2048，有效期 30 年 |
-| SHA-1 指纹 | `8C:69:20:44:DC:57:4C:5B:4E:C3:6A:8D:53:C5:AE:E4:79:EC:5E:89` |
+| SHA-1 指纹 | `BF:99:54:06:E5:92:67:6F:BD:75:6F:84:0E:5B:E8:A9:AC:6A:B4:13` |
+| SHA-256 指纹 | `2D:8E:2C:BC:9F:8C:84:08:7D:F5:B0:58:1D:A1:1E:29:18:E5:EE:B8:05:26:20:AA:80:D8:65:CD:22:7B:73:7A` |
 
-构建前可以核对签名是不是同一份：
+构建前核对签名是不是同一份：
 
 ```bash
-keytool -list -v -keystore app/local.keystore -storepass qingji1234 -alias qingji | grep SHA1
+keytool -list -v -keystore app/local.keystore -alias qingji | grep SHA1
 ```
 
 指纹与上表不一致说明文件被换过，**不要继续构建发版**，否则又要卸载重装。
@@ -117,12 +118,14 @@ keytool -list -v -keystore app/local.keystore -storepass qingji1234 -alias qingj
 规则：
 
 1. **绝对不要在各自电脑上重新生成 keystore。** 签名不同的包无法覆盖安装，只能卸载重装，等于丢数据。
-2. `app/local.keystore` 已被 `.gitignore` 显式放行，随仓库同步 —— 这是有意为之，目的是让两台机器构建出的包签名一致。
-3. 换电脑 / 重装系统后，先确认 `git status` 里没有「local.keystore 被修改」，再开始构建。
-4. 若某台机器上存在历史 keystore 且已经用它发布过版本，**以那份为准**替换本仓库的文件，并同步提交，不要另起一份。
-5. 本应用是个人本地记账工具、无服务端，keystore 入库的风险可控；若将来上架应用市场，再改为私有 CI 注入。
+2. 新机器接入时，把 `local.keystore` 拷到 `app/`，再在 `local.properties` 里补一行 `qingji.storePassword=<密码>`。两个文件都通过线下渠道（网盘、密码管理器）同步，**永远不要提交**。
+3. 换电脑 / 重装系统后，先确认指纹与上表一致，再开始构建。
+4. 密码只存在于 `local.properties` 与环境变量里。`local.properties` 已被 `.gitignore` 忽略，任何人都不该把它贴进聊天记录、issue 或提交信息。
+5. 若签名文件丢失，只能生成新密钥并卸载重装一次（历史账目会丢）。**请务必在仓库之外保留备份。**
 
-无 keystore 时 `release` 会回退到 debug 签名，仅作应急，**不要用它发版**。
+无可用签名时 `release` 会回退到 debug 签名，仅作应急，**不要用它发版**。
+
+> 历史提醒：v1.1.0 及之前的版本使用过一份指纹为 `8C:69:20:44...5E:89` 的旧密钥，该密钥连同密码曾进入公开仓库，已作废。用旧密钥签的包不能再用于发布；已安装旧版的设备需要卸载后重装新签名版本。
 
 ---
 
@@ -130,11 +133,10 @@ keytool -list -v -keystore app/local.keystore -storepass qingji1234 -alias qingj
 
 | 文件 | 原因 |
 | --- | --- |
-| `local.properties` | 各机器的 Android SDK 路径不同 |
+| `local.properties` | 各机器的 Android SDK 路径不同，且存放签名密码 |
 | `build/`、`.gradle/`、`.idea/` | 构建产物与 IDE 缓存 |
 | `*.apk`、`*.aab` | 产物 |
-
-`app/local.keystore` 是唯一例外，理由见第 4 节。
+| `app/local.keystore`、`*.jks` | 签名私钥，泄露即可伪造发版，绝不入库 |
 
 ---
 
