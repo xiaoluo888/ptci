@@ -12,14 +12,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,6 +51,7 @@ import com.qingji.app.ui.theme.C
 import com.qingji.app.ui.theme.categoryColor
 import com.qingji.app.ui.theme.tabular
 import com.qingji.app.util.Fmt
+import com.qingji.app.util.TimeUtil
 import kotlinx.coroutines.launch
 
 private val AMOUNT_RE = Regex("^\\d{0,7}(\\.\\d{0,2})?$")
@@ -61,6 +71,10 @@ fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDismiss: () -> Unit) {
     var category by remember {
         mutableStateOf(edit?.category ?: seed?.category ?: if (income) "其他" else "餐饮")
     }
+    // 记账日期。默认今天；编辑时沿用原来那笔的日期。
+    // 只改日期，钟点在保存时沿用原记录（新增时用当前时间）。
+    var dateTs by remember { mutableStateOf(edit?.ts ?: System.currentTimeMillis()) }
+    var showDatePicker by remember { mutableStateOf(false) }
 
     val cents = Fmt.parseYuan(amount) ?: 0L
     val canSave = cents > 0
@@ -155,6 +169,33 @@ fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDismiss: () -> Unit) {
                 )
             }
 
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(C.lineSoft, RoundedCornerShape(12.dp))
+                    .clickable { showDatePicker = true }
+                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Rounded.CalendarToday,
+                    contentDescription = null,
+                    tint = C.ink3,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("日期", fontSize = 14.sp, color = C.ink2)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    TimeUtil.dateChip(dateTs),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = C.ink
+                )
+            }
+
             Spacer(Modifier.height(18.dp))
 
             Row(
@@ -208,7 +249,9 @@ fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDismiss: () -> Unit) {
                                         amountCents = cents,
                                         income = income,
                                         merchant = merchant.trim(),
-                                        category = category
+                                        category = category,
+                                        // 日期可能被改过，钟点保留原记录的
+                                        ts = TimeUtil.withDate(dateTs, edit.ts)
                                     )
                                 )
                             } else {
@@ -219,7 +262,7 @@ fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDismiss: () -> Unit) {
                                         merchant = merchant.trim(),
                                         category = category,
                                         source = "手动",
-                                        ts = System.currentTimeMillis(),
+                                        ts = TimeUtil.withDate(dateTs, System.currentTimeMillis()),
                                         auto = false
                                     )
                                 )
@@ -258,6 +301,49 @@ fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDismiss: () -> Unit) {
 
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showDatePicker) {
+        TxDatePicker(
+            initial = dateTs,
+            onDismiss = { showDatePicker = false },
+            onPick = {
+                dateTs = it
+                showDatePicker = false
+            }
+        )
+    }
+}
+
+/**
+ * 只选日期，不选钟点。未来日期不允许选——记账记的是已经发生的钱，
+ * 混进未来日期会让「本月支出」这类统计出现不该有的数字。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TxDatePicker(initial: Long, onDismiss: () -> Unit, onPick: (Long) -> Unit) {
+    val todayUtc = TimeUtil.toPickerMillis(System.currentTimeMillis())
+    val state = rememberDatePickerState(
+        initialSelectedDateMillis = TimeUtil.toPickerMillis(initial),
+        selectableDates = object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= todayUtc
+        }
+    )
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    state.selectedDateMillis?.let { onPick(TimeUtil.fromPickerMillis(it)) }
+                        ?: onDismiss()
+                }
+            ) { Text("确定", color = C.accent) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消", color = C.ink2) }
+        }
+    ) {
+        DatePicker(state = state, showModeToggle = false)
     }
 }
 
