@@ -28,7 +28,9 @@ android {
     // 出过事故——git 切换分支时会把未跟踪的 local.keystore 一并删掉，所以推荐放外面。
     val signProps = Properties().apply {
         val f = rootProject.file("local.properties")
-        if (f.exists()) f.inputStream().use { load(it) }
+        // 必须用 Reader + UTF-8：load(InputStream) 按 ISO-8859-1 解码，
+        // 密钥放在 OneDrive（路径含中文）时会变成乱码，file() 直接找不到文件。
+        if (f.exists()) f.reader(Charsets.UTF_8).use { load(it) }
     }
     val ksFile: File = signProps.getProperty("qingji.storeFile")?.let { file(it) }
         ?: file("local.keystore")

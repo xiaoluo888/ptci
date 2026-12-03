@@ -100,7 +100,7 @@ git checkout -b feature/<简短英文描述>
 
 | 项 | 值 |
 | --- | --- |
-| 文件 | **仓库外**，路径由 `local.properties` 的 `qingji.storeFile` 指定（本机为 `~/.android-keys/qingji.keystore`） |
+| 文件 | **仓库外**，由 `local.properties` 的 `qingji.storeFile` 指定。两台机器共用 OneDrive 上的同一份：`~/Library/CloudStorage/OneDrive-个人/临时传输/local.keystore` |
 | 别名 | `qingji` |
 | 密码来源 | `local.properties` 的 `qingji.storePassword`，或环境变量 `QINGJI_STORE_PASSWORD` |
 | 算法 | RSA 2048，有效期 30 年 |
@@ -118,11 +118,13 @@ keytool -list -v -keystore app/local.keystore -alias qingji | grep SHA1
 规则：
 
 1. **绝对不要在各自电脑上重新生成 keystore。** 签名不同的包无法覆盖安装，只能卸载重装，等于丢数据。
-2. 新机器接入时，把密钥文件放到仓库**外面**（例如 `~/.android-keys/qingji.keystore`，权限 600），再在 `local.properties` 补两行：`qingji.storeFile=<绝对路径>`、`qingji.storePassword=<密码>`。两个文件都通过线下渠道同步，**永远不要提交**。
-3. **不要把密钥放进仓库目录。** 它一旦被 `git rm --cached` 后，切换分支会让 git 把它当未跟踪文件删掉（本项目踩过，靠备份才救回来）。
-4. 换电脑 / 重装系统后，先确认指纹与上表一致，再开始构建。
-5. 密码只存在于 `local.properties` 与环境变量里。`local.properties` 已被 `.gitignore` 忽略，任何人都不该把它贴进聊天记录、issue 或提交信息。
-6. 若签名文件丢失，只能生成新密钥并卸载重装一次（历史账目会丢）。**请务必在仓库之外保留备份。**
+2. 新机器接入时，在 `local.properties` 补两行：`qingji.storeFile=<OneDrive 里那份密钥的绝对路径>`、`qingji.storePassword=<密码>`。密钥走 OneDrive 同步，密码单独保管，**两者都不要提交**。
+3. **`local.properties` 必须按 UTF-8 保存。** OneDrive 路径含中文，构建脚本用 `Reader + UTF-8` 读取；若改用 `load(InputStream)` 会按 ISO-8859-1 解码成乱码，`file()` 找不到密钥。
+4. **不要把密钥放进仓库目录。** 它一旦被 `git rm --cached` 后，切换分支会让 git 把它当未跟踪文件删掉（本项目踩过，靠备份才救回来）。
+5. 换电脑 / 重装系统后，先确认指纹与上表一致，再开始构建。
+6. 密码只存在于 `local.properties` 与环境变量里。`local.properties` 已被 `.gitignore` 忽略，任何人都不该把它贴进聊天记录、issue 或提交信息。
+7. OneDrive 若把该文件置为「按需下载」的云端占位符，构建前需确保它已在本机落地，否则读取失败。建议对 `临时传输` 目录设为「始终保留在此设备上」。
+8. 若签名文件丢失，只能生成新密钥并卸载重装一次（历史账目会丢）。**请务必在仓库之外保留备份。**
 
 无可用签名时 `release` 会回退到 debug 签名，仅作应急，**不要用它发版**。
 
