@@ -5,6 +5,20 @@
 
 ---
 
+## 0. 仓库结构
+
+```
+android/     Android 客户端（Kotlin + Compose），已发布，1.x 版本线
+ios/         iOS 客户端，开发中
+```
+
+**所有 Android 的 gradle 命令都要先 `cd android`**，在仓库根目录执行会报找不到工程。
+签名文件、`local.properties`、`build/` 都在 `android/` 下，不在仓库根。
+
+iOS 端的代码只允许出现在 `ios/`，不要把 Swift 文件或 Xcode 工程放到根目录或 `android/`。
+
+---
+
 ## 1. 分支模型
 
 | 分支 | 定位 | 允许直接提交 |
@@ -13,8 +27,13 @@
 | `develop` | 集成分支。日常合并到这里，允许不稳定 | ❌ 禁止直接开发 |
 | `hotfix/*` | 修复分支，从 `master` 拉出 | ✅ |
 | `feature/*` | 新功能分支，从 `develop` 拉出 | ✅ |
+| `ios/master` | iOS 端的稳定分支，规则同 `master` | ❌ 禁止 |
+| `ios/develop` | iOS 端的集成分支，规则同 `develop` | ❌ 禁止直接开发 |
 
 > 两个长期分支（`master` / `develop`）都不直接写代码，代码只在临时分支上产生。
+>
+> iOS 两条分支是从 `master` / `develop` 同一个提交拉出来的，共享 Android 代码作为参考。
+> 注意 git 的引用是 `refs/heads/ios/*`，因此**不能再建一个叫 `ios` 的分支**，会冲突。
 
 ## 2. 开发流程
 
@@ -26,7 +45,7 @@ git pull origin master
 git checkout -b hotfix/<简短英文描述>
 
 # 开发 + 自测
-./gradlew :app:testDebugUnitTest :app:assembleDev
+cd android && ./gradlew :app:testDebugUnitTest :app:assembleDev
 
 # 1) 先合到 develop 验证
 git checkout develop
@@ -54,7 +73,7 @@ git checkout -b feature/<简短英文描述>
 合并前必须全部通过，任何一项失败都不许合：
 
 ```bash
-./gradlew :app:testDebugUnitTest :app:assembleDev
+cd android && ./gradlew :app:testDebugUnitTest :app:assembleDev
 ```
 
 - 单元测试：`0 failures`
@@ -78,9 +97,9 @@ git checkout -b feature/<简短英文描述>
 
 | 变体 | 命令 | applicationId | 版本名 | 用途 |
 | --- | --- | --- | --- | --- |
-| `dev` | `./gradlew :app:assembleDev` | `com.qingji.app.dev` | `x.y.z-DEV` | 日常开发自测，**可与稳定版共存** |
-| `debug` | `./gradlew :app:assembleDebug` | `com.qingji.app` | `x.y.z` | 调试稳定版 |
-| `release` | `./gradlew :app:assembleRelease` | `com.qingji.app` | `x.y.z` | 发版 |
+| `dev` | `cd android && ./gradlew :app:assembleDev` | `com.qingji.app.dev` | `x.y.z-DEV` | 日常开发自测，**可与稳定版共存** |
+| `debug` | `cd android && ./gradlew :app:assembleDebug` | `com.qingji.app` | `x.y.z` | 调试稳定版 |
+| `release` | `cd android && ./gradlew :app:assembleRelease` | `com.qingji.app` | `x.y.z` | 发版 |
 
 - `dev` 与稳定版是**两个独立应用**，桌面图标分别叫「轻记 DEV」和「轻记」，账本数据互不影响。
 - 想在不碰真实账本的前提下试新功能，一律装 `dev` 版。
@@ -90,17 +109,17 @@ git checkout -b feature/<简短英文描述>
 
 - 稳定版：语义化版本 `主.次.修`，同时 `versionCode` 递增（每次发版 +1）
 - dev 版：由 `versionNameSuffix` 自动加 `-DEV`，不用手动改
-- 版本号在 `app/build.gradle.kts` 的 `defaultConfig` 里统一维护
+- 版本号在 `android/app/build.gradle.kts` 的 `defaultConfig` 里统一维护
 
 ---
 
 ## 4. 签名（两台电脑开发的关键）
 
-**签名文件放在 `app/local.keystore`，被 `.gitignore` 忽略、从不跟踪。密码也不入库。** 两台电脑各自持有同一份文件与同一个密码，靠 OneDrive 做一次性搬运。
+**签名文件放在 `android/app/local.keystore`，被 `.gitignore` 忽略、从不跟踪。密码也不入库。** 两台电脑各自持有同一份文件与同一个密码，靠 OneDrive 做一次性搬运。
 
 | 项 | 值 |
 | --- | --- |
-| 文件 | `app/local.keystore`（在仓库目录内，但被忽略，`git ls-files` 里不应出现） |
+| 文件 | `android/app/local.keystore`（在仓库目录内，但被忽略，`git ls-files` 里不应出现） |
 | 别名 | `qingji` |
 | 密码来源 | `local.properties` 的 `qingji.storePassword`，或环境变量 `QINGJI_STORE_PASSWORD` |
 | 算法 | RSA 2048，有效期 30 年 |
@@ -110,7 +129,7 @@ git checkout -b feature/<简短英文描述>
 构建前核对签名是不是同一份：
 
 ```bash
-keytool -list -v -keystore app/local.keystore -alias qingji | grep SHA1
+keytool -list -v -keystore android/app/local.keystore -alias qingji | grep SHA1
 ```
 
 指纹与上表不一致说明文件被换过，**不要继续构建发版**，否则又要卸载重装。
@@ -118,10 +137,10 @@ keytool -list -v -keystore app/local.keystore -alias qingji | grep SHA1
 规则：
 
 1. **绝对不要在各自电脑上重新生成 keystore。** 签名不同的包无法覆盖安装，只能卸载重装，等于丢数据。
-2. 新机器接入：从 OneDrive（`临时传输/local.keystore`）把文件拷到 `app/local.keystore`，再在 `local.properties` 补一行 `qingji.storePassword=<密码>`。之后**不再依赖 OneDrive**，构建走相对路径 `file("local.keystore")`。
+2. 新机器接入：从 OneDrive（`临时传输/local.keystore`）把文件拷到 `android/app/local.keystore`，再在 `local.properties` 补一行 `qingji.storePassword=<密码>`。之后**不再依赖 OneDrive**，构建走相对路径 `file("local.keystore")`。
 3. OneDrive 只承担「一次性搬运 + 异地备份」两个角色，不参与日常构建。别把它设成密钥的唯一副本，网盘不可用时你会连包都打不出来。
-4. **永远不要 `git add -f app/local.keystore`。** 一旦误提交，历史里的私钥就删不干净了，只能换密钥重装。提交前用 `git ls-files | grep keystore` 确认输出为空。
-5. 若哪天发现 `git check-ignore app/local.keystore` 没有输出，说明 `.gitignore` 里的 `*.keystore` 被改坏了，先修规则再动代码。
+4. **永远不要 `git add -f android/app/local.keystore`。** 一旦误提交，历史里的私钥就删不干净了，只能换密钥重装。提交前用 `git ls-files | grep keystore` 确认输出为空。
+5. 若哪天发现 `git check-ignore android/app/local.keystore` 没有输出，说明 `.gitignore` 里的 `*.keystore` 被改坏了，先修规则再动代码。
 6. 换电脑 / 重装系统后，先确认指纹与上表一致，再开始构建。
 7. 密码只存在于 `local.properties` 与环境变量里。它已被 `.gitignore` 忽略，任何人都不该把它贴进聊天记录、issue 或提交信息。
 8. 若签名文件丢失，只能生成新密钥并卸载重装一次（历史账目会丢）。**OneDrive 里那份是最后一道保险，别删。**
@@ -136,10 +155,10 @@ keytool -list -v -keystore app/local.keystore -alias qingji | grep SHA1
 
 | 文件 | 原因 |
 | --- | --- |
-| `local.properties` | 各机器的 Android SDK 路径不同，且存放签名密码 |
+| `local.properties`（在 `android/` 下） | 各机器的 Android SDK 路径不同，且存放签名密码 |
 | `build/`、`.gradle/`、`.idea/` | 构建产物与 IDE 缓存 |
 | `*.apk`、`*.aab` | 产物 |
-| `app/local.keystore`、`*.jks` | 签名私钥，泄露即可伪造发版，绝不入库 |
+| `android/app/local.keystore`、`*.jks` | 签名私钥，泄露即可伪造发版，绝不入库 |
 
 ---
 

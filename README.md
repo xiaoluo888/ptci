@@ -10,6 +10,15 @@
 点悬浮球  →  读屏取文本  →  解析金额/商户/分类  →  倒数入账  →  本地 SQLite
 ```
 
+## 仓库结构
+
+```
+android/        Android 客户端（Kotlin + Compose），当前已发布
+ios/            iOS 客户端，开发中
+```
+
+Android 的所有 gradle 命令都要先 `cd android`。签名文件与 `local.properties` 也在这个目录下，不在仓库根。
+
 ## 特点
 
 - **轻**：一个 APK，一个悬浮球，没有首页广告、没有社区、没有理财推荐
@@ -55,10 +64,10 @@
 - 「退款成功 / 收款成功 / 已收款」一律记收入；「支付成功 / 实付 / 消费」一律记支出（`收款方` 是支出页的商户标签，不算进账证据）
 - 银行入账短信这类只有「入账 / 工资 / 转入」的，还要求金额写成 `12,000.00` 这种真实现金格式；「公积金提 17600 元」这种裸整数不认，否则资讯里的数字会被当成进账
 
-回归用例在 `app/src/test/java/com/qingji/app/parse/PayParserTest.kt`：
+回归用例在 `android/app/src/test/java/com/qingji/app/parse/PayParserTest.kt`：
 
 ```bash
-./gradlew :app:testDebugUnitTest
+cd android && ./gradlew :app:testDebugUnitTest
 ```
 
 ## 下载安装
@@ -69,14 +78,15 @@
 
 ## 构建
 
-需要 JDK 17 与 Android SDK 34（compileSdk 34）。
+需要 JDK 17 与 Android SDK 34（compileSdk 34）。Android 工程在 `android/` 下，所有 gradle 命令都要先进去：
 
 ```bash
+cd android
 ./gradlew assembleRelease
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-签名：如果 `app/local.keystore` 存在就用它签名，不存在则回退到默认 debug 签名（包能装，但和官方包签名不同，无法覆盖升级）。仓库里不带密钥。
+签名：如果 `android/app/local.keystore` 存在就用它签名，不存在则回退到默认 debug 签名（包能装，但和官方包签名不同，无法覆盖升级）。仓库里不带密钥。
 
 ## 需要的权限
 
@@ -98,7 +108,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 ## 代码结构
 
 ```
-app/src/main/java/com/qingji/app/
+android/app/src/main/java/com/qingji/app/
 ├── App.kt                      Application，全局数据库与通知渠道
 ├── data/                       Room 实体、DAO、仓库、设置项
 ├── parse/

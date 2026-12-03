@@ -16,3 +16,11 @@ captures/
 # 本地工作区数据
 .workbuddy-ai/
 dist/
+
+# iOS / Xcode
+ios/DerivedData/
+ios/**/xcuserdata/
+ios/**/*.xcuserstate
+ios/**/.build/
+ios/Pods/
+*.xccheckout
