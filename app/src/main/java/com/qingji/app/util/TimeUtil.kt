@@ -4,6 +4,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 object TimeUtil {
@@ -13,6 +14,47 @@ object TimeUtil {
     fun startOfDay(ts: Long): Long =
         Instant.ofEpochMilli(ts).atZone(zone).toLocalDate()
             .atStartOfDay(zone).toInstant().toEpochMilli()
+
+    fun dateOf(ts: Long): LocalDate = Instant.ofEpochMilli(ts).atZone(zone).toLocalDate()
+
+    /**
+     * 把 [dateTs] 的日历日与 [refTs] 的时分秒拼起来，返回本地时区的毫秒时间戳。
+     * 记账只需要选日期，钟点沿用当前时间，这样同一天内的流水顺序仍然自然。
+     */
+    fun withDate(dateTs: Long, refTs: Long): Long {
+        val day = dateOf(dateTs)
+        val time = Instant.ofEpochMilli(refTs).atZone(zone).toLocalTime()
+        return day.atTime(time).atZone(zone).toInstant().toEpochMilli()
+    }
+
+    /**
+     * DatePicker 的 selectedDateMillis 约定是「所选日期的 UTC 零点」，
+     * 直接拿本地时区零点喂进去会整体偏一天，这里显式转换。
+     */
+    fun toPickerMillis(ts: Long): Long =
+        dateOf(ts).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+
+    fun fromPickerMillis(utcMillis: Long): Long =
+        Instant.ofEpochMilli(utcMillis).atZone(ZoneOffset.UTC).toLocalDate()
+            .atStartOfDay(zone).toInstant().toEpochMilli()
+
+    /** 日期选择行上显示的文字：今天 · 12月3日 / 2025年12月1日 */
+    fun dateChip(ts: Long): String {
+        val d = dateOf(ts)
+        val today = LocalDate.now(zone)
+        val rel = when (d) {
+            today -> "今天"
+            today.minusDays(1) -> "昨天"
+            today.minusDays(2) -> "前天"
+            else -> ""
+        }
+        val md = if (d.year == today.year) {
+            d.format(DateTimeFormatter.ofPattern("M月d日", java.util.Locale.CHINA))
+        } else {
+            d.format(DateTimeFormatter.ofPattern("yyyy年M月d日", java.util.Locale.CHINA))
+        }
+        return if (rel.isEmpty()) md else "$rel · $md"
+    }
 
     fun endOfDay(ts: Long): Long = startOfDay(ts) + 24 * 3600_000L
 
