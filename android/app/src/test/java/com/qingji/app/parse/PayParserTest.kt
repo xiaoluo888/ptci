@@ -36,6 +36,48 @@ class PayParserTest {
     }
 
     @Test
+    fun alipaySuccessPageWithDiscountUsesAmountAtTop() {
+        val r = parse(
+            "支付成功",
+            "¥",
+            "13.38",
+            "获得森林能量",
+            "满彭菜场",
+            "¥13.50",
+            "碰一下立减",
+            "-¥0.12",
+            "交易方式",
+            "花呗",
+            "限时抢最高88元点餐权益"
+        )
+        assertEquals("parsed=$r", 1338L, r?.amountCents)
+        assertFalse(r!!.income)
+    }
+
+    @Test
+    fun labeledActualPaymentTakesPriorityOverOrderTotal() {
+        val r = parse(
+            "订单支付成功",
+            "订单金额：¥60.00",
+            "优惠券：-¥40.00",
+            "实付金额",
+            "20.00"
+        )
+        assertEquals("parsed=$r", 2000L, r?.amountCents)
+    }
+
+    @Test
+    fun discountWithOnlyOriginalPriceDoesNotCreateExpense() {
+        val r = parse(
+            "支付成功",
+            "原价：¥60.00",
+            "优惠券",
+            "-¥40.00"
+        )
+        assertNull(r)
+    }
+
+    @Test
     fun wechatSuccessPage() {
         val r = parse(
             "微信支付",
