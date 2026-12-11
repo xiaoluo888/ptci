@@ -23,49 +23,49 @@ iOS 端的代码只允许出现在 `ios/`，不要把 Swift 文件或 Xcode 工�
 
 | 分支 | 定位 | 允许直接提交 |
 | --- | --- | --- |
-| `master` | 稳定分支。只接受验证过的改动，随时可发版 | ❌ 禁止 |
-| `develop` | 集成分支。日常合并到这里，允许不稳定 | ❌ 禁止直接开发 |
-| `hotfix/*` | 修复分支，从 `master` 拉出 | ✅ |
-| `feature/*` | 新功能分支，从 `develop` 拉出 | ✅ |
-| `ios/master` | iOS 端的稳定分支，规则同 `master` | ❌ 禁止 |
-| `ios/develop` | iOS 端的集成分支，规则同 `develop` | ❌ 禁止直接开发 |
+| `android/master` | Android 稳定分支，也是仓库默认分支。只接受验证过的改动，随时可发版 | ❌ 禁止 |
+| `android/develop` | Android 集成分支。日常合并到这里，允许不稳定 | ❌ 禁止直接开发 |
+| `hotfix/*` | Android 修复分支，从 `android/master` 拉出 | ✅ |
+| `feature/*` | Android 新功能分支，从 `android/develop` 拉出 | ✅ |
+| `ios/master` | iOS 稳定分支，规则同 `android/master` | ❌ 禁止 |
+| `ios/develop` | iOS 集成分支，规则同 `android/develop` | ❌ 禁止直接开发 |
 
-> 两个长期分支（`master` / `develop`）都不直接写代码，代码只在临时分支上产生。
+> 四个长期分支都通过临时分支合入改动。
 >
-> iOS 两条分支是从 `master` / `develop` 同一个提交拉出来的，共享 Android 代码作为参考。
-> 注意 git 的引用是 `refs/heads/ios/*`，因此**不能再建一个叫 `ios` 的分支**，会冲突。
+> iOS 两条分支从当时的 Android 分支创建，共享 Android 代码作为参考。
+> `android/` 和 `ios/` 已是分支名前缀，单独创建 `android` 或 `ios` 分支会与现有引用冲突。
 
 ## 2. 开发流程
 
 ### 2.1 修 Bug（hotfix）
 
 ```bash
-git checkout master
-git pull origin master
+git checkout android/master
+git pull origin android/master
 git checkout -b hotfix/<简短英文描述>
 
 # 开发 + 自测
 cd android && ./gradlew :app:testDebugUnitTest :app:assembleDev
 
-# 1) 先合到 develop 验证
-git checkout develop
-git pull origin develop
+# 1) 先合到 android/develop 验证
+git checkout android/develop
+git pull origin android/develop
 git merge --no-ff hotfix/<描述>
-git push origin develop
+git push origin android/develop
 
-# 2) develop 上验证没问题后，再合回 master
-git checkout master
+# 2) android/develop 上验证没问题后，再合回 android/master
+git checkout android/master
 git merge --no-ff hotfix/<描述>
-git push origin master
+git push origin android/master
 ```
 
 ### 2.2 做新功能（feature）
 
 ```bash
-git checkout develop
-git pull origin develop
+git checkout android/develop
+git pull origin android/develop
 git checkout -b feature/<简短英文描述>
-# 开发 → 合并回 develop → 验证稳定后再由 develop 合入 master
+# 开发 → 合并回 android/develop → 验证稳定后再由 android/develop 合入 android/master
 ```
 
 ### 2.3 合并硬性要求

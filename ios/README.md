@@ -21,5 +21,5 @@ Android 版在 `android/`，功能与交互已经定型（见根目录 `README.m
 ## 约定
 
 - 代码只放 `ios/`，不要污染 `android/` 或仓库根
-- 分支走 `ios/develop` → `ios/master`，与 Android 的 `develop` → `master` 平行
+- 分支走 `ios/develop` → `ios/master`，与 Android 的 `android/develop` → `android/master` 平行
 - 具体技术栈（SwiftUI / KMP）尚未确定，定了之后补到这里
