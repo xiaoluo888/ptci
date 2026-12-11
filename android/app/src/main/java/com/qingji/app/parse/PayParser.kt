@@ -25,6 +25,13 @@ object PayParser {
     private val MONEY_YUAN = Regex("""([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*元""")
     private val MONEY_BARE = Regex("""^([0-9][0-9,]*\.[0-9]{2})$""")
 
+    private val PAID_LABELS = setOf("实付", "实付款", "实付金额", "实际支付", "实际支付金额", "实际付款金额")
+    private val ORIGINAL_PRICE_LABELS = setOf("原价", "商品原价", "优惠前金额", "订单金额", "商品金额", "应付", "应付金额")
+    private val DISCOUNT_LABELS = setOf(
+        "优惠", "优惠金额", "优惠券", "商家优惠", "店铺优惠", "平台优惠", "支付优惠",
+        "折扣", "满减", "立减", "碰一下立减"
+    )
+
     private val PLUS_NEAR = listOf(
         "支付", "付款", "实付", "合计", "消费", "金额", "支出", "扣款", "总计", "应收"
     )
@@ -116,12 +123,15 @@ object PayParser {
         if (clean.isEmpty()) return null
 
         val joined = clean.joinToString(" ")
-        val cand = pickAmount(clean) ?: return null
+        val income = isIncome(joined)
+        val expense = !income && (hasAny(joined, SUCCESS) || hasAny(joined, EXPENSE_KW))
+        val cand = pickAmount(clean, expense) ?: return null
         if (cand.cents <= 0) return null
 
         // 关键闸门：这一页必须有“成功/实付/收款方”这类语境。
         // 首页资讯、收益展示里的数字很像金额，但语境对不上，宁可让用户手动记。
-        val strongCtx = hasAny(joined, SUCCESS) || hasAny(joined, STRONG_CTX)
+        val strongCtx = hasAny(joined, SUCCESS) || hasAny(joined, STRONG_CTX) ||
+            (expense && cand.role == AmountRole.PAID)
         // 收入语境要求两个条件同时成立：
         //   1) 语境词贴着金额出现（金额所在行 ±1 行）；
         //   2) 金额是「真实现金写法」（带 ¥ / 带角分）。
@@ -138,7 +148,6 @@ object PayParser {
         val amountScore = cand.score + if (strongCtx || incomeCtx) 10 else 0
         if (amountScore < 16) return null
 
-        val income = isIncome(joined)
         val merchant = pickMerchant(clean, cand.lineIndex) ?: fallbackMerchant(pkg, prefs)
         val source = prefs?.sourceName(pkg) ?: defaultSource(pkg)
         val category = when {
@@ -171,9 +180,19 @@ object PayParser {
 
     // ---------------------------------------------------------------- 金额
 
-    private data class Cand(val cents: Long, val lineIndex: Int, val score: Int, val strong: Boolean)
+    private enum class AmountRole { PAID, ORIGINAL_PRICE, DISCOUNT, UNSPECIFIED }
 
-    private fun pickAmount(lines: List<String>): Cand? {
+    private data class Cand(
+        val cents: Long,
+        val lineIndex: Int,
+        val score: Int,
+        val strong: Boolean,
+        val role: AmountRole
+    )
+
+    private val amountOrder = compareBy<Cand>({ it.score }, { -it.lineIndex })
+
+    private fun pickAmount(lines: List<String>, expense: Boolean): Cand? {
         val cands = ArrayList<Cand>()
         lines.forEachIndexed { i, line ->
             scan(line, MONEY_SIGN, 10, i, lines, cands)
@@ -183,9 +202,26 @@ object PayParser {
             scan(line, MONEY_MINUS, 5, i, lines, cands)
             scan(line, MONEY_BARE, 3, i, lines, cands)
         }
-        if (cands.isEmpty()) return null
-        return cands.maxWithOrNull(compareBy({ it.score }, { -it.lineIndex }))
+        if (!expense) return cands.maxWithOrNull(amountOrder)
+
+        val paid = cands.filter { it.role == AmountRole.PAID }
+        if (paid.isNotEmpty()) return uniqueAmount(paid)
+
+        val discounts = cands.filter { it.role == AmountRole.DISCOUNT }.map { it.cents }.toSet()
+        if (discounts.isEmpty()) return cands.maxWithOrNull(amountOrder)
+
+        // 支付结果页有时只有顶部数字，没有「实付」标签。用页面上同时出现的原价和优惠金额核对。
+        // 对不上就交给用户手动填，避免把原价、优惠金额或广告里的数字写进账本。
+        val prices = cands.filter { it.role != AmountRole.DISCOUNT && it.strong && it.score >= 6 }
+        val priceValues = prices.map { it.cents }.toSet()
+        return uniqueAmount(prices.filter { candidate ->
+            candidate.role != AmountRole.ORIGINAL_PRICE &&
+                discounts.any { candidate.cents + it in priceValues }
+        })
     }
+
+    private fun uniqueAmount(candidates: List<Cand>): Cand? =
+        candidates.maxWithOrNull(amountOrder)?.takeIf { best -> candidates.all { it.cents == best.cents } }
 
     private fun scan(
         line: String,
@@ -214,9 +250,27 @@ object PayParser {
             // 「真实现金写法」：带币种符号，或带角分（28.00 / +200.00）。
             // 「17600元」这种裸整数+元太容易被资讯里的数字命中，不能当进账证据。
             val strong = num.contains('.') || base >= 8
-            out.add(Cand(cents, index, s, strong))
+            val role = amountRole(lines, index, m.range.first)
+            out.add(Cand(cents, index, s, strong, role))
         }
     }
+
+    private fun amountRole(lines: List<String>, index: Int, start: Int): AmountRole {
+        val prefix = lines[index].substring(0, start).trimAmountLabel()
+        val previous = lines.getOrNull(index - 1)?.trimAmountLabel()
+        val label = prefix.ifEmpty {
+            // 无障碍树可能把标签、币种符号、数字拆成三个节点。
+            (if (previous == "") lines.getOrNull(index - 2)?.trimAmountLabel() else previous).orEmpty()
+        }
+        return when (label) {
+            in PAID_LABELS -> AmountRole.PAID
+            in ORIGINAL_PRICE_LABELS -> AmountRole.ORIGINAL_PRICE
+            in DISCOUNT_LABELS -> AmountRole.DISCOUNT
+            else -> AmountRole.UNSPECIFIED
+        }
+    }
+
+    private fun String.trimAmountLabel(): String = trim { it.isWhitespace() || it in "：:¥-+" }
 
     private fun toCents(raw: String): Long? {
         val t = raw.replace(",", "").trim()
