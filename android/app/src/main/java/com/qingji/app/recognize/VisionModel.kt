@@ -26,7 +26,8 @@ enum class VisionModel(
     KimiK31Pro("kimi-k3.1-pro", "Kimi K3.1 Pro", VisionProvider.Bailian),
     DeepSeekV41Flash1017("deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash 1017", VisionProvider.Bailian),
     DeepSeekV41Flash("deepseek-v4.1-flash", "DeepSeek V4.1 Flash", VisionProvider.Bailian),
-    Qwen435BA3B("qwen4-35b-a3b", "通义千问 4 35B A3B", VisionProvider.Bailian);
+    Qwen435BA3B("qwen4-35b-a3b", "通义千问 4 35B A3B", VisionProvider.Bailian),
+    Qwen37Flash("qwen3.7-flash-2026-07-15", "通义千问 3.7 Flash", VisionProvider.Bailian);
 
     val streaming: Boolean get() = provider == VisionProvider.Bailian
 
