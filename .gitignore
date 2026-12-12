@@ -24,3 +24,6 @@ ios/**/*.xcuserstate
 ios/**/.build/
 ios/Pods/
 *.xccheckout
+
+# 本地 API Key（切勿提交）
+.config

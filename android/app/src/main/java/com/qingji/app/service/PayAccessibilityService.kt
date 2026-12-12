@@ -1,15 +1,21 @@
 package com.qingji.app.service
 
 import android.accessibilityservice.AccessibilityService
+import android.graphics.Bitmap
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.util.Log
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.qingji.app.App
 import com.qingji.app.util.Trace
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 
 /**
  * 只读无障碍服务：把当前屏幕上的文字节点抓出来交给解析器。
@@ -240,9 +246,63 @@ class PayAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
+    // ------------------------------------------------------------ 静默截图
+
+    /** 系统限制：两次截图至少隔 333ms，这里留 400ms 余量 */
+    @Volatile
+    private var lastShotAt = 0L
+
+    /**
+     * 静默截一张屏（API 30+）。
+     *
+     * 这是截屏的主路径，比 MediaProjection 干净得多：
+     * 不弹授权框、不建虚拟屏、状态栏不会挂「屏幕共享中」，也不会有常驻通知。
+     * 代价是要开无障碍——但读屏本来就要开，等于顺带把截图能力拿到了。
+     *
+     * 失败（FLAG_SECURE 界面、系统限流、服务被回收）返回 null，由调用方降级。
+     */
+    suspend fun grabFrame(): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        val wait = 400L - (System.currentTimeMillis() - lastShotAt)
+        if (wait > 0) delay(wait)
+        lastShotAt = System.currentTimeMillis()
+        return suspendCancellableCoroutine { cont ->
+            try {
+                takeScreenshot(
+                    Display.DEFAULT_DISPLAY,
+                    mainExecutor,
+                    object : TakeScreenshotCallback {
+                        override fun onSuccess(result: ScreenshotResult) {
+                            val bmp = try {
+                                // 拿到的硬件位图不能直接压 JPEG，先拷一份软件位图
+                                Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
+                                    ?.copy(Bitmap.Config.ARGB_8888, false)
+                            } catch (t: Throwable) {
+                                null
+                            } finally {
+                                try {
+                                    result.hardwareBuffer.close()
+                                } catch (_: Throwable) {
+                                }
+                            }
+                            if (cont.isActive) cont.resume(bmp)
+                        }
+
+                        override fun onFailure(errorCode: Int) {
+                            Trace.d("takeScreenshot failed $errorCode")
+                            if (cont.isActive) cont.resume(null)
+                        }
+                    }
+                )
+            } catch (t: Throwable) {
+                Trace.d("takeScreenshot threw $t")
+                if (cont.isActive) cont.resume(null)
+            }
+        }
+    }
+
     /** 抓当前窗口文本，拿不到就回看最近 25 秒的快照 */
-    fun readScreenWithLookback(): List<String> {
-        val now = readScreen()
+    fun readScreenWithLookback(): List<String> {        val now = readScreen()
         if (now.size >= 3) return now
         val fresh = System.currentTimeMillis() - lastSnapshotAt < 25_000L
         if (fresh && lastSnapshot.size > now.size) return lastSnapshot

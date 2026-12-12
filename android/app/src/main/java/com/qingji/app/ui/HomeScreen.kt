@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ImageSearch
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +52,7 @@ fun HomeScreen(
     perms: PermState,
     onOpenSettings: () -> Unit,
     onAdd: () -> Unit,
+    onRecognize: () -> Unit,
     onEdit: (Tx) -> Unit
 ) {
     var period by remember { mutableIntStateOf(2) }
@@ -93,7 +95,7 @@ fun HomeScreen(
         contentPadding = PaddingValues(bottom = 28.dp)
     ) {
         item {
-            Header(period, expense, count, income, onAdd)
+            Header(period, expense, count, income, onAdd, onRecognize)
         }
         item {
             PeriodRow(period) { period = it }
@@ -122,7 +124,14 @@ fun HomeScreen(
 }
 
 @Composable
-private fun Header(period: Int, expense: Long, count: Int, income: Long, onAdd: () -> Unit) {
+private fun Header(
+    period: Int,
+    expense: Long,
+    count: Int,
+    income: Long,
+    onAdd: () -> Unit,
+    onRecognize: () -> Unit
+) {
     Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -131,6 +140,17 @@ private fun Header(period: Int, expense: Long, count: Int, income: Long, onAdd: 
                 color = C.ink3,
                 modifier = Modifier.weight(1f)
             )
+            // 相册里的支付截图：跟悬浮球那条共用同一个识别引擎，只是图从相册来
+            Box(
+                Modifier
+                    .size(30.dp)
+                    .background(C.surface, CircleShape)
+                    .clickable { onRecognize() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.ImageSearch, "识别支付截图", tint = C.ink, modifier = Modifier.size(16.dp))
+            }
+            Spacer(Modifier.width(8.dp))
             Box(
                 Modifier
                     .size(30.dp)
