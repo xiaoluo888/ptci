@@ -125,7 +125,7 @@ fun SettingsScreen(
                 desc = if (captureReady) {
                     "已授权，点球就截一张图交给模型认账"
                 } else {
-                    "必须开启，这是现在的主路径；授权一次即可，重启手机后要再点一次"
+                    "必须开启。系统弹窗里把「应用范围」改成「共享整个屏幕」——默认的「共享一个应用」只截得到那一个 App"
                 },
                 ok = captureReady
             ) { onRequestCapture() }
