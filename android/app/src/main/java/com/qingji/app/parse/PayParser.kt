@@ -174,10 +174,6 @@ object PayParser {
         )
     }
 
-    /** 生成 5 分钟窗口指纹，用于去重 */
-    fun fingerprint(cents: Long, merchant: String, ts: Long): String =
-        "$cents|${merchant.hashCode()}|${ts / (5 * 60_000L)}"
-
     // ---------------------------------------------------------------- 金额
 
     private enum class AmountRole { PAID, ORIGINAL_PRICE, DISCOUNT, UNSPECIFIED }

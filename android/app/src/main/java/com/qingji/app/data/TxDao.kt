@@ -31,8 +31,21 @@ interface TxDao {
     @Query("SELECT * FROM tx")
     suspend fun allSync(): List<Tx>
 
-    @Query("SELECT COUNT(*) FROM tx WHERE fingerprint = :fp AND ts >= :since")
-    suspend fun countFingerprint(fp: String, since: Long): Int
+    @Query("SELECT COUNT(*) FROM tx WHERE fingerprint = :fp")
+    suspend fun countFingerprint(fp: String): Int
+
+    @Query("SELECT * FROM tx WHERE fingerprint = :fp ORDER BY ts DESC LIMIT 1")
+    suspend fun findByFingerprint(fp: String): Tx?
+
+    /**
+     * 老版本记的账没有 v2 身份，靠「同方向 + 同金额 + 同一秒」兜一次。
+     * 两笔不同的交易撞到同一毫秒几乎不可能，所以这个条件足够严。
+     */
+    @Query(
+        "SELECT * FROM tx WHERE amountCents = :cents AND income = :income AND ts = :ts " +
+            "ORDER BY ts DESC LIMIT 1"
+    )
+    suspend fun findSameAmountAt(cents: Long, income: Boolean, ts: Long): Tx?
 
     @Query(
         "SELECT category AS category, SUM(amountCents) AS total, COUNT(*) AS count " +

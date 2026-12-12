@@ -29,6 +29,7 @@ import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.qingji.app.App
 import com.qingji.app.R
+import com.qingji.app.data.Dedup
 import com.qingji.app.data.Tx
 import com.qingji.app.parse.PayParser
 import com.qingji.app.recognize.Recognized
@@ -38,6 +39,7 @@ import com.qingji.app.recognize.VisionMapping
 import com.qingji.app.ui.CardDraft
 import com.qingji.app.ui.CardState
 import com.qingji.app.ui.ConfirmCardHost
+import com.qingji.app.ui.DuplicateInfo
 import com.qingji.app.ui.MainActivity
 import com.qingji.app.ui.theme.JijiTheme
 import com.qingji.app.util.Trace
@@ -334,12 +336,10 @@ class BubbleService : Service() {
         App.scope.launch {
             val lines = svc.readScreenWithLookback()
             val res = if (lines.isEmpty()) null else PayParser.parse(lines, pkg, App.prefs)
-            mainHandler.post {
-                if (res == null) {
-                    showCard(CardState.Failed("这页上没找到能确认的金额，可能被 App 挡住了。"))
-                } else {
-                    showCard(CardState.Ready(textDraft(res)))
-                }
+            if (res == null) {
+                mainHandler.post { showCard(CardState.Failed("这页上没找到能确认的金额，可能被 App 挡住了。")) }
+            } else {
+                showRecognizedCard(textDraft(res))
             }
         }
     }
@@ -354,9 +354,35 @@ class BubbleService : Service() {
         return shot
     }
 
-    private fun present(recognized: Recognized, pkg: String) {
-        mainHandler.post { showCard(CardState.Ready(visionDraft(recognized, pkg))) }
+    private suspend fun present(recognized: Recognized, pkg: String) {
+        showRecognizedCard(visionDraft(recognized, pkg))
     }
+
+    /**
+     * 弹卡片之前先查一次重。查到就把上一笔一起带进卡片，
+     * 由用户决定「跳过」还是「仍然记一笔」——机器只负责提醒，不替他决定。
+     */
+    private suspend fun showRecognizedCard(draft: CardDraft) {
+        val previous = App.repo.findDuplicate(
+            fp = identityOf(draft),
+            cents = draft.cents,
+            income = draft.income,
+            // 没有确切交易时间时不做「同金额同秒」的兜底，否则容易误判
+            ts = if (draft.exactTime) draft.time else null
+        )?.let {
+            DuplicateInfo(it.amountCents, it.income, it.ts, it.category)
+        }
+        mainHandler.post { showCard(CardState.Ready(draft, previous)) }
+    }
+
+    private fun identityOf(draft: CardDraft): String = Dedup.identity(
+        cents = draft.cents,
+        merchant = draft.merchant,
+        income = draft.income,
+        // 只有截图里明确写了交易时间才拿它当身份，否则退化成时间窗口
+        paidAt = if (draft.exactTime) draft.time else null,
+        now = System.currentTimeMillis()
+    )
 
     private fun fail(message: String, needsCapture: Boolean) {
         mainHandler.post { showCard(CardState.Failed(message, needsCapture)) }
@@ -373,7 +399,8 @@ class BubbleService : Service() {
             // 结构化输出，字段齐全才走到这里，直接给自动入账的倒计时
             confidence = 92,
             time = VisionMapping.ledgerTime(r.paidAt),
-            internalTransfer = r.isInternalTransfer
+            internalTransfer = r.isInternalTransfer,
+            exactTime = r.paidAt != null
         )
     }
 
@@ -415,7 +442,7 @@ class BubbleService : Service() {
                     ConfirmCardHost(
                         state = state,
                         countdownMs = App.prefs.countdownMs.toInt(),
-                        onCommit = { category -> commit(state, category) },
+                        onCommit = { category, allowDuplicate -> commit(state, category, allowDuplicate) },
                         onUndo = { id -> undoSave(id) },
                         onEdit = {
                             dismissCard()
@@ -455,7 +482,7 @@ class BubbleService : Service() {
         cardOwner = null
     }
 
-    private suspend fun commit(state: CardState, category: String): Long {
+    private suspend fun commit(state: CardState, category: String, allowDuplicate: Boolean): Long {
         val draft = (state as? CardState.Ready)?.draft ?: return -1L
         if (draft.internalTransfer) return -1L
         // 商户名和来源同名时说明没认出真正的对方，学了也是污染规则
@@ -469,10 +496,10 @@ class BubbleService : Service() {
             category = category,
             source = draft.source,
             ts = draft.time,
-            fingerprint = PayParser.fingerprint(draft.cents, draft.merchant, draft.time),
+            fingerprint = identityOf(draft),
             auto = true
         )
-        val id = App.repo.add(tx)
+        val id = App.repo.add(tx, allowDuplicate)
         if (id > 0L) buzz()
         return id
     }
@@ -728,7 +755,7 @@ class BubbleService : Service() {
             if (res.confidence < 55) return
             // 服务活着就让用户看一眼再入账；服务被系统清掉才静默补记，避免丢账
             instance?.let {
-                it.showCard(CardState.Ready(it.textDraft(res)))
+                App.scope.launch { it.showRecognizedCard(it.textDraft(res)) }
                 return
             }
             val now = System.currentTimeMillis()
@@ -739,7 +766,7 @@ class BubbleService : Service() {
                 category = res.category,
                 source = res.source,
                 ts = now,
-                fingerprint = PayParser.fingerprint(res.amountCents, res.merchant, now),
+                fingerprint = Dedup.identity(res.amountCents, res.merchant, res.income, null, now),
                 auto = true
             )
             App.scope.launch { App.repo.add(tx) }
