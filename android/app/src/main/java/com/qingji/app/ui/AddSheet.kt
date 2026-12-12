@@ -61,6 +61,7 @@ private val AMOUNT_RE = Regex("^\\d{0,7}(\\.\\d{0,2})?$")
 fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDismiss: () -> Unit) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
 
     val seedCents = edit?.amountCents ?: seed?.cents
     var amount by remember {
@@ -73,7 +74,7 @@ fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDismiss: () -> Unit) {
     }
     // 记账日期。默认今天；编辑时沿用原来那笔的日期。
     // 只改日期，钟点在保存时沿用原记录（新增时用当前时间）。
-    var dateTs by remember { mutableStateOf(edit?.ts ?: System.currentTimeMillis()) }
+    var dateTs by remember { mutableStateOf(edit?.ts ?: seed?.time ?: System.currentTimeMillis()) }
     var showDatePicker by remember { mutableStateOf(false) }
 
     val cents = Fmt.parseYuan(amount) ?: 0L
@@ -255,17 +256,35 @@ fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDismiss: () -> Unit) {
                                     )
                                 )
                             } else {
-                                App.repo.add(
+                                // 识别出来的草稿带着交易身份（fingerprint），落库时一起写进去，
+                                // 下次再识别到同一笔才查得出来。手动记的一律不带身份、不查重。
+                                val id = App.repo.add(
                                     Tx(
                                         amountCents = cents,
                                         income = income,
                                         merchant = merchant.trim(),
                                         category = category,
-                                        source = "手动",
-                                        ts = TimeUtil.withDate(dateTs, System.currentTimeMillis()),
+                                        source = if (seed != null) "截图" else "手动",
+                                        // 识别出来的时间连钟点都是真的，用户没改日期就原样保留
+                                        ts = TimeUtil.withDate(
+                                            dateTs,
+                                            seed?.time ?: System.currentTimeMillis()
+                                        ),
+                                        fingerprint = seed?.fingerprint.orEmpty(),
                                         auto = false
-                                    )
+                                    ),
+                                    allowDuplicate = seed?.allowDuplicate == true
                                 )
+                                // 查重兜住了（比如弹窗期间又存进来一笔），别默默吞掉
+                                if (id < 0L) {
+                                    android.widget.Toast.makeText(
+                                        ctx,
+                                        "这笔已经记过了，没有保存",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                    onDismiss()
+                                    return@launch
+                                }
                             }
                             onDismiss()
                         }

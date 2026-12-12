@@ -1,6 +1,8 @@
 package com.qingji.app.data
 
 import android.content.Context
+import com.qingji.app.recognize.VisionModel
+import com.qingji.app.recognize.VisionProvider
 
 class Prefs(context: Context) {
 
@@ -9,6 +11,29 @@ class Prefs(context: Context) {
     var bubbleOn: Boolean
         get() = sp.getBoolean("bubble_on", true)
         set(v) = sp.edit().putBoolean("bubble_on", v).apply()
+
+    /** 截图识别：开启后优先截屏喂视觉模型，关掉才退回无障碍读文字 */
+    var visionOn: Boolean
+        get() = sp.getBoolean("vision_on", true)
+        set(v) = sp.edit().putBoolean("vision_on", v).apply()
+
+    var visionModel: VisionModel
+        get() = VisionModel.of(sp.getString("vision_model", null))
+        set(v) = sp.edit().putString("vision_model", v.id).apply()
+
+    /**
+     * API Key 存在应用私有目录里（allowBackup=false，别的应用读不到）。
+     * 没上 EncryptedSharedPreferences：多引一个加密库就要多一份初始化失败的风险，
+     * 而这里防的是「别的 App 偷看」，私有目录已经够用。
+     */
+    fun apiKey(provider: VisionProvider): String =
+        sp.getString("key_${provider.key}", "").orEmpty()
+
+    fun setApiKey(provider: VisionProvider, key: String) {
+        sp.edit().putString("key_${provider.key}", key.trim()).apply()
+    }
+
+    fun hasKey(provider: VisionProvider): Boolean = apiKey(provider).isNotEmpty()
 
     var onlyPayApps: Boolean
         get() = sp.getBoolean("only_pay_apps", true)

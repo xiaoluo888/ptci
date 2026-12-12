@@ -159,12 +159,20 @@ keytool -list -v -keystore android/app/local.keystore -alias qingji | grep SHA1
 | `build/`、`.gradle/`、`.idea/` | 构建产物与 IDE 缓存 |
 | `*.apk`、`*.aab` | 产物 |
 | `android/app/local.keystore`、`*.jks` | 签名私钥，泄露即可伪造发版，绝不入库 |
+| `.config`（仓库根目录） | 本地临时放 API Key 用，已加进 `.gitignore`；正式 key 只存在手机上 |
 
 ---
 
 ## 6. 代码约定
 
-- Kotlin + Compose，包结构：`data`（Room/仓库/偏好）、`parse`（解析引擎）、`service`（无障碍/通知/悬浮球）、`ui`（界面）
+- Kotlin + Compose，包结构：`data`（Room/仓库/偏好）、`parse`（本地解析引擎）、`recognize`（截图 → 视觉模型识别）、`service`（无障碍/通知/悬浮球/截屏）、`ui`（界面）
 - 解析引擎的原则是**宁可放弃也不猜**：语境不成立时返回 `null`，让用户手动记，不允许硬凑一笔错账
+- 识别走两条路，优先级固定：**截屏 + 视觉模型 > 无障碍读文字 > 手动**。截屏是主路径（`service/ScreenCapture`），无障碍只在截屏不可用时兜底
+- 截图只在内存里流转：取帧 → 压成 JPEG → 发给你自己配的模型服务商 → 解析 → 立刻丢弃。**不要落盘、不要写相册**，也不要在识别完再删文件
+- 模型清单与提示词只有一份（`recognize/VisionModel`、`recognize/VisionPrompt`），与 iOS 端保持一致；改分类口径要同时改 `CategoryRules`
+- 视觉模型的返回值必须过 `VisionMapping` 校验：字段多了少了、分类不在表里、金额为 0，一律当识别失败，不许兜底猜
+- **查重只有一套口径**（`data/Dedup`）：身份 = 方向 + 金额 + 归一后的商户 + 截图上的交易时间。同一笔被识别两次，算出来的身份必须一样，所以**不要用「记录时刻」做身份**；没有确切交易时间时才退化成 30 分钟窗口
+- 撞上重复不许直接插库，也不许直接丢掉：弹提示让用户选「跳过」还是「仍然记一笔」。**用户不表态就按不记录处理**（倒计时走完即跳过），落库一律走 `Repo.add(tx, allowDuplicate)`
+- 悬浮球和相册两条路的重复提示共用 `ConfirmCard.DuplicateBody`，别各写一份，改文案要两边一起变
 - 新增可配置项：默认值放 `Prefs`，界面写回后立即生效，不要求重启
 - 界面文案用中文、口语化；金额一律走 `Fmt.money`，不要手工拼 `¥`
