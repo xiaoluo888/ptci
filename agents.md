@@ -164,7 +164,11 @@ keytool -list -v -keystore android/app/local.keystore -alias qingji | grep SHA1
 
 ## 6. 代码约定
 
-- Kotlin + Compose，包结构：`data`（Room/仓库/偏好）、`parse`（解析引擎）、`service`（无障碍/通知/悬浮球）、`ui`（界面）
+- Kotlin + Compose，包结构：`data`（Room/仓库/偏好）、`parse`（本地解析引擎）、`recognize`（截图 → 视觉模型识别）、`service`（无障碍/通知/悬浮球/截屏）、`ui`（界面）
 - 解析引擎的原则是**宁可放弃也不猜**：语境不成立时返回 `null`，让用户手动记，不允许硬凑一笔错账
+- 识别走两条路，优先级固定：**截屏 + 视觉模型 > 无障碍读文字 > 手动**。截屏是主路径（`service/ScreenCapture`），无障碍只在截屏不可用时兜底
+- 截图只在内存里流转：取帧 → 压成 JPEG → 发给你自己配的模型服务商 → 解析 → 立刻丢弃。**不要落盘、不要写相册**，也不要在识别完再删文件
+- 模型清单与提示词只有一份（`recognize/VisionModel`、`recognize/VisionPrompt`），与 iOS 端保持一致；改分类口径要同时改 `CategoryRules`
+- 视觉模型的返回值必须过 `VisionMapping` 校验：字段多了少了、分类不在表里、金额为 0，一律当识别失败，不许兜底猜
 - 新增可配置项：默认值放 `Prefs`，界面写回后立即生效，不要求重启
 - 界面文案用中文、口语化；金额一律走 `Fmt.money`，不要手工拼 `¥`

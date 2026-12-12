@@ -1,6 +1,5 @@
 package com.qingji.app.ui
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -61,27 +60,42 @@ data class CardDraft(
     val source: String,
     val confidence: Int,
     val time: Long,
-    val raw: String = ""
+    val raw: String = "",
+    /** 本人账户之间的划转：只提示，不入账 */
+    val internalTransfer: Boolean = false
 )
 
-private enum class Phase { Counting, Confirm, Saving, Done, Duplicate, Manual }
+/** 悬浮卡片要显示什么。识别是异步的，所以「正在识别」和「识别失败」也得是独立状态。 */
+sealed interface CardState {
+    data object Loading : CardState
+    data class Failed(val message: String, val needsCapture: Boolean = false) : CardState
+    data class Ready(val draft: CardDraft) : CardState
+}
+
+private enum class Phase { Loading, Failed, Counting, Confirm, Saving, Done, Duplicate, Transfer, Manual }
 
 @Composable
 fun ConfirmCardHost(
-    draft: CardDraft?,
+    state: CardState,
     countdownMs: Int,
     onCommit: suspend (category: String) -> Long,
     onUndo: suspend (id: Long) -> Unit,
     onEdit: () -> Unit,
     onManual: () -> Unit,
+    onGrantCapture: () -> Unit,
     onClose: () -> Unit
 ) {
+    val draft = (state as? CardState.Ready)?.draft
     var phase by remember {
         mutableStateOf(
-            when {
-                draft == null -> Phase.Manual
-                draft.confidence < 55 -> Phase.Confirm
-                else -> Phase.Counting
+            when (state) {
+                CardState.Loading -> Phase.Loading
+                is CardState.Failed -> Phase.Failed
+                is CardState.Ready -> when {
+                    state.draft.internalTransfer -> Phase.Transfer
+                    state.draft.confidence < 55 -> Phase.Confirm
+                    else -> Phase.Counting
+                }
             }
         )
     }
@@ -111,10 +125,11 @@ fun ConfirmCardHost(
                 savedId = id
                 phase = if (id <= 0L) Phase.Duplicate else Phase.Done
             }
-            Phase.Done, Phase.Duplicate, Phase.Manual -> {
+            Phase.Done, Phase.Duplicate, Phase.Manual, Phase.Transfer -> {
                 delay(3400L)
                 onClose()
             }
+            // 失败卡片不自动关：用户多半要照着提示去授权或手动记
             else -> Unit
         }
     }
@@ -132,37 +147,134 @@ fun ConfirmCardHost(
                 .border(0.5.dp, C.line, RoundedCornerShape(22.dp))
                 .padding(16.dp)
         ) {
-            if (draft == null) {
-                ManualBody(onManual)
-            } else {
-                Header(draft, category, modifier = Modifier.fillMaxWidth()) {
+            when {
+                state is CardState.Loading -> LoadingBody()
+                state is CardState.Failed -> FailedBody(state, onManual, onGrantCapture) {
                     scope.launch { onClose() }
                 }
-                Spacer(Modifier.height(10.dp))
-                Chips(
-                    selected = category,
-                    income = draft.income,
-                    enabled = phase == Phase.Counting || phase == Phase.Confirm,
-                    onSelect = { category = it }
-                )
-                Spacer(Modifier.height(14.dp))
-                BottomBar(
-                    phase = phase,
-                    progress = progress,
-                    secondsLeft = secondsLeft,
-                    onConfirm = { phase = Phase.Saving },
-                    onUndo = {
-                        val id = savedId
-                        scope.launch {
-                            if (id > 0L) onUndo(id)
-                            onClose()
-                        }
-                    },
-                    onEdit = onEdit,
-                    onCancel = { scope.launch { onClose() } }
-                )
+                draft == null -> ManualBody(onManual)
+                draft.internalTransfer -> TransferBody(draft) { scope.launch { onClose() } }
+                else -> {
+                    Header(draft, category, modifier = Modifier.fillMaxWidth()) {
+                        scope.launch { onClose() }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Chips(
+                        selected = category,
+                        income = draft.income,
+                        enabled = phase == Phase.Counting || phase == Phase.Confirm,
+                        onSelect = { category = it }
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    BottomBar(
+                        phase = phase,
+                        progress = progress,
+                        secondsLeft = secondsLeft,
+                        onConfirm = { phase = Phase.Saving },
+                        onUndo = {
+                            val id = savedId
+                            scope.launch {
+                                if (id > 0L) onUndo(id)
+                                onClose()
+                            }
+                        },
+                        onEdit = onEdit,
+                        onCancel = { scope.launch { onClose() } }
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun LoadingBody() {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("正在识别截图", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = C.ink)
+        Spacer(Modifier.weight(1f))
+        Text("通常 2–5 秒", fontSize = 11.sp, color = C.ink3)
+    }
+    Spacer(Modifier.height(10.dp))
+    LinearProgressIndicator(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(3.dp),
+        color = C.accent,
+        trackColor = C.lineSoft,
+        strokeCap = StrokeCap.Round
+    )
+}
+
+@Composable
+private fun FailedBody(
+    state: CardState.Failed,
+    onManual: () -> Unit,
+    onGrantCapture: () -> Unit,
+    onClose: () -> Unit
+) {
+    Row(verticalAlignment = Alignment.Top) {
+        Column(Modifier.weight(1f)) {
+            Text("这笔没认出来", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = C.ink)
+            Spacer(Modifier.height(4.dp))
+            Text(state.message, fontSize = 12.sp, color = C.ink3, lineHeight = 18.sp)
+        }
+        Icon(
+            Icons.Rounded.Close,
+            null,
+            tint = C.ink3,
+            modifier = Modifier
+                .size(18.dp)
+                .clickable { onClose() }
+        )
+    }
+    Spacer(Modifier.height(12.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.needsCapture) {
+            Box(
+                Modifier
+                    .background(C.accent, RoundedCornerShape(11.dp))
+                    .clickable { onGrantCapture() }
+                    .padding(horizontal = 14.dp, vertical = 9.dp)
+            ) {
+                Text("去授权截屏", fontSize = 13.sp, color = androidx.compose.ui.graphics.Color.White)
+            }
+        }
+        Box(
+            Modifier
+                .background(C.lineSoft, RoundedCornerShape(11.dp))
+                .clickable { onManual() }
+                .padding(horizontal = 14.dp, vertical = 9.dp)
+        ) {
+            Text("手动记一笔", fontSize = 13.sp, color = C.ink)
+        }
+    }
+}
+
+@Composable
+private fun TransferBody(draft: CardDraft, onClose: () -> Unit) {
+    Row(verticalAlignment = Alignment.Top) {
+        Column(Modifier.weight(1f)) {
+            Text("本人账户划转", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = C.ink)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                if (draft.cents > 0) {
+                    "识别为本人账户之间划转 ${Fmt.money(draft.cents)}，没有计入收支。"
+                } else {
+                    "识别为本人账户之间划转，没有计入收支。"
+                },
+                fontSize = 12.sp,
+                color = C.ink3,
+                lineHeight = 18.sp
+            )
+        }
+        Text(
+            "知道了",
+            fontSize = 13.sp,
+            color = C.accent,
+            modifier = Modifier
+                .clickable { onClose() }
+                .padding(horizontal = 4.dp, vertical = 2.dp)
+        )
     }
 }
 
@@ -365,7 +477,7 @@ private fun BottomBar(
                 }
             }
 
-            Phase.Manual -> Unit
+            Phase.Loading, Phase.Failed, Phase.Transfer, Phase.Manual -> Unit
         }
     }
 }

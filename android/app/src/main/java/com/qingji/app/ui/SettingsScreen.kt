@@ -25,6 +25,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -32,6 +35,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -47,10 +51,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.qingji.app.App
+import com.qingji.app.recognize.VisionModel
+import com.qingji.app.recognize.VisionProvider
 import com.qingji.app.service.BubbleService
+import com.qingji.app.service.ScreenCapture
 import com.qingji.app.ui.theme.C
 import com.qingji.app.util.Perm
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -63,7 +71,8 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     perms: PermState,
     onBack: () -> Unit,
-    onManageApps: () -> Unit
+    onManageApps: () -> Unit,
+    onRequestCapture: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -75,6 +84,20 @@ fun SettingsScreen(
     var alpha by remember { mutableFloatStateOf(App.prefs.ballAlpha.toFloat()) }
     var countdown by remember { mutableFloatStateOf(App.prefs.countdownMs.toFloat().coerceIn(1000f, 10000f)) }
     var confirmClear by remember { mutableStateOf(false) }
+
+    var visionOn by remember { mutableStateOf(App.prefs.visionOn) }
+    var model by remember { mutableStateOf(App.prefs.visionModel) }
+    var pickProvider by remember { mutableStateOf(false) }
+    var pickModel by remember { mutableStateOf(false) }
+    var keyProvider by remember { mutableStateOf<VisionProvider?>(null) }
+    // 授权回来之后服务是异步建虚拟屏的，这里轮询一下让状态自己变绿
+    var captureReady by remember { mutableStateOf(ScreenCapture.ready) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            captureReady = ScreenCapture.ready
+            delay(1000)
+        }
+    }
 
     Column(
         Modifier
@@ -98,9 +121,24 @@ fun SettingsScreen(
             ) { Perm.openOverlaySettings(ctx) }
             Divider()
             PermRow(
+                title = "截屏",
+                desc = if (captureReady) {
+                    "已授权，点球就截一张图交给模型认账"
+                } else {
+                    "必须开启，这是现在的主路径；授权一次即可，重启手机后要再点一次"
+                },
+                ok = captureReady
+            ) { onRequestCapture() }
+            Divider()
+            PermRow(
                 title = "读取屏幕文字",
-                desc = if (perms.accessibility) "已开启，能认出支付页上的金额" else "必须开启，这是识别金额的唯一途径",
-                ok = perms.accessibility
+                desc = if (perms.accessibility) {
+                    "已开启，截屏失败时退回读文字识别"
+                } else {
+                    "可选。截屏没授权时才会用到，不再是非开不可"
+                },
+                ok = perms.accessibility,
+                optional = true
             ) { Perm.openAccessibilitySettings(ctx) }
             Divider()
             PermRow(
@@ -109,6 +147,48 @@ fun SettingsScreen(
                 ok = perms.notifyListener,
                 optional = true
             ) { Perm.openNotificationListenerSettings(ctx) }
+        }
+
+        SectionTitle("识别")
+        Card {
+            SwitchRow(
+                "截图识别",
+                "点球后截一张图交给模型，比读屏稳，也不怕系统升级后权限失效",
+                visionOn
+            ) { v ->
+                visionOn = v
+                App.prefs.visionOn = v
+            }
+            Divider()
+            // 服务商 → 模型 → Key，三级跟 iOS 的「识别模型」页一一对应
+            LinkRow(
+                title = "服务商",
+                desc = model.provider.title,
+                onClick = { pickProvider = true }
+            )
+            Divider()
+            LinkRow(
+                title = "模型",
+                desc = model.title,
+                onClick = { pickModel = true }
+            )
+            Divider()
+            LinkRow(
+                title = "${model.provider.title} API Key",
+                desc = if (App.prefs.hasKey(model.provider)) "已保存，点进去可以替换" else "未填写，没填就没法识别",
+                onClick = { keyProvider = model.provider }
+            )
+            Divider()
+            Column(Modifier.padding(vertical = 10.dp)) {
+                Text(
+                    "截图只在内存里走一趟：取帧、压缩、发给上面选的服务商、拿到结果，然后立刻丢掉。" +
+                        "不存相册、不写文件，所以没有「识别完还要删截图」这一步。" +
+                        "账目本身仍然只存在这台手机上。",
+                    fontSize = 11.sp,
+                    color = C.ink3,
+                    lineHeight = 17.sp
+                )
+            }
         }
 
         SectionTitle("悬浮球")
@@ -251,12 +331,133 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "轻记不联网、不申请网络权限，所有记录都在本机数据库里。识别用的正则与分类规则也全在本地跑。",
+                "账目只存在这台手机上，不联网同步。只有开了截图识别，付款截图会发给你自己选的模型服务商换识别结果，" +
+                    "识别完即丢弃；识别用的模型和 Key 都由你填，轻记不代管。",
                 fontSize = 11.5.sp,
                 color = C.ink3,
                 lineHeight = 18.sp
             )
         }
+    }
+
+    if (pickProvider) {
+        AlertDialog(
+            onDismissRequest = { pickProvider = false },
+            confirmButton = {
+                TextButton(onClick = { pickProvider = false }) { Text("完成", color = C.accent) }
+            },
+            title = { Text("识别服务", fontSize = 16.sp) },
+            text = {
+                Column {
+                    VisionProvider.entries.forEach { provider ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    // 换服务商就等于换模型：两边模型不能混着用
+                                    model = VisionModel.byProvider(provider).first()
+                                    App.prefs.visionModel = model
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = provider == model.provider,
+                                onClick = {
+                                    model = VisionModel.byProvider(provider).first()
+                                    App.prefs.visionModel = model
+                                },
+                                colors = RadioButtonDefaults.colors(
+                                    selectedColor = C.accent,
+                                    unselectedColor = C.line
+                                )
+                            )
+                            Spacer(Modifier.width(2.dp))
+                            Text(provider.title, fontSize = 13.sp, color = C.ink)
+                        }
+                    }
+                }
+            },
+            containerColor = C.surface
+        )
+    }
+
+    if (pickModel) {
+        AlertDialog(
+            onDismissRequest = { pickModel = false },
+            confirmButton = {
+                TextButton(onClick = { pickModel = false }) { Text("完成", color = C.accent) }
+            },
+            title = { Text("${model.provider.title} 模型", fontSize = 16.sp) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    VisionModel.byProvider(model.provider).forEach { item ->
+                        val on = item.id == model.id
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    model = item
+                                    App.prefs.visionModel = item
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = on,
+                                onClick = {
+                                    model = item
+                                    App.prefs.visionModel = item
+                                },
+                                colors = RadioButtonDefaults.colors(
+                                    selectedColor = C.accent,
+                                    unselectedColor = C.line
+                                )
+                            )
+                            Spacer(Modifier.width(2.dp))
+                            Text(item.title, fontSize = 13.sp, color = C.ink)
+                        }
+                    }
+                }
+            },
+            containerColor = C.surface
+        )
+    }
+
+    val editingProvider = keyProvider
+    if (editingProvider != null) {
+        var input by remember(editingProvider) { mutableStateOf(App.prefs.apiKey(editingProvider)) }
+        AlertDialog(
+            onDismissRequest = { keyProvider = null },
+            confirmButton = {
+                TextButton(onClick = {
+                    App.prefs.setApiKey(editingProvider, input)
+                    keyProvider = null
+                }) { Text("保存", color = C.accent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { keyProvider = null }) { Text("取消", color = C.ink2) }
+            },
+            title = { Text("${editingProvider.title} API Key", fontSize = 16.sp) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        singleLine = true,
+                        placeholder = { Text("sk-...", fontSize = 13.sp) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "只存在本机应用私有目录里。这个 Key 是你自己的账号，按量计费。",
+                        fontSize = 11.sp,
+                        color = C.ink3
+                    )
+                }
+            },
+            containerColor = C.surface
+        )
     }
 
     if (confirmClear) {

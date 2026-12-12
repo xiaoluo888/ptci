@@ -73,7 +73,7 @@ fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDismiss: () -> Unit) {
     }
     // 记账日期。默认今天；编辑时沿用原来那笔的日期。
     // 只改日期，钟点在保存时沿用原记录（新增时用当前时间）。
-    var dateTs by remember { mutableStateOf(edit?.ts ?: System.currentTimeMillis()) }
+    var dateTs by remember { mutableStateOf(edit?.ts ?: seed?.time ?: System.currentTimeMillis()) }
     var showDatePicker by remember { mutableStateOf(false) }
 
     val cents = Fmt.parseYuan(amount) ?: 0L

@@ -1,0 +1,236 @@
+package com.qingji.app.recognize
+
+import android.util.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.IOException
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * 把一张截图发给视觉模型，换回一笔结构化交易。
+ *
+ * 只做「一次请求 → 一次解析」，不重试、不缓存、不落盘：
+ * 图片字节在调用方手里，调用结束就可以丢。
+ */
+object VisionClient {
+
+    private const val MAX_TOKENS = 384
+    private const val MAX_TOKENS_THINKING = 2048
+
+    suspend fun recognize(jpeg: ByteArray, model: VisionModel, key: String): Recognized =
+        withContext(Dispatchers.IO) {
+            val body = buildBody(jpeg, model)
+            val conn = request(model, key)
+            post(conn, body)
+            val raw = if (model.streaming) readStream(conn, model) else readOnce(conn, model)
+            val payment = decodeArguments(raw)
+            VisionMapping.toRecognized(payment) ?: throw VisionException.InvalidResponse
+        }
+
+    // ------------------------------------------------------------ 请求
+
+    private fun post(conn: HttpURLConnection, body: String) {
+        try {
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        } catch (_: IOException) {
+            throw VisionException.Network
+        }
+    }
+
+    private fun request(model: VisionModel, key: String): HttpURLConnection {
+        val conn = URL(model.provider.endpoint).openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.connectTimeout = 15_000
+        conn.readTimeout = if (model.thinking) 60_000 else 30_000
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.setRequestProperty("Authorization", "Bearer $key")
+        conn.setRequestProperty("Accept", if (model.streaming) "text/event-stream" else "application/json")
+        return conn
+    }
+
+    private fun buildBody(jpeg: ByteArray, model: VisionModel): String {
+        val image = "data:image/jpeg;base64," + Base64.encodeToString(jpeg, Base64.NO_WRAP)
+        val content = JSONArray().apply {
+            put(JSONObject().put("type", "text").put("text", "识别这张图片。"))
+            put(
+                JSONObject()
+                    .put("type", "image_url")
+                    .put("image_url", JSONObject().put("url", image))
+            )
+        }
+        val messages = JSONArray().apply {
+            put(JSONObject().put("role", "system").put("content", VisionPrompt.instructions()))
+            put(JSONObject().put("role", "user").put("content", content))
+        }
+        val function = JSONObject()
+            .put("name", VisionPrompt.TOOL)
+            .put("strict", true)
+            .put("parameters", JSONObject(VisionPrompt.schema()))
+        val tools = JSONArray().put(JSONObject().put("type", "function").put("function", function))
+        val choice = JSONObject()
+            .put("type", "function")
+            .put("function", JSONObject().put("name", VisionPrompt.TOOL))
+
+        return JSONObject()
+            .put("model", model.id)
+            .put("max_tokens", if (model.thinking) MAX_TOKENS_THINKING else MAX_TOKENS)
+            .put("messages", messages)
+            .put("tools", tools)
+            .put("tool_choice", choice)
+            .apply {
+                when (model.provider) {
+                    VisionProvider.DeepSeek -> {
+                        put("temperature", 0)
+                        put("thinking", JSONObject().put("type", "disabled"))
+                    }
+                    VisionProvider.Bailian -> {
+                        // 百炼只有在 stream=true 时才稳定吐出 tool_calls
+                        put("enable_thinking", model.thinking)
+                        put("stream", true)
+                    }
+                }
+            }
+            .toString()
+    }
+
+    // ------------------------------------------------------------ 响应
+
+    private fun readOnce(conn: HttpURLConnection, model: VisionModel): String {
+        val code = status(conn)
+        if (code != 200) throw errorFor(code, model)
+        val text = conn.inputStream.bufferedReader().use { it.readText() }
+        return try {
+            val choice = JSONObject(text).getJSONArray("choices").getJSONObject(0)
+            if (choice.optString("finish_reason") != "tool_calls") throw VisionException.InvalidResponse
+            val calls = choice.getJSONObject("message").optJSONArray("tool_calls")
+                ?: throw VisionException.InvalidResponse
+            if (calls.length() != 1) throw VisionException.InvalidResponse
+            val fn = calls.getJSONObject(0).optJSONObject("function") ?: throw VisionException.InvalidResponse
+            if (fn.optString("name") != VisionPrompt.TOOL) throw VisionException.InvalidResponse
+            fn.optString("arguments").takeIf { it.isNotEmpty() } ?: throw VisionException.InvalidResponse
+        } catch (e: VisionException) {
+            throw e
+        } catch (_: Exception) {
+            throw VisionException.InvalidResponse
+        }
+    }
+
+    /**
+     * 百炼走 SSE：tool_calls 的 arguments 是一段一段拼出来的，
+     * 必须按 index=0 累加，最后再整体当 JSON 解析。
+     */
+    private fun readStream(conn: HttpURLConnection, model: VisionModel): String {
+        val code = status(conn)
+        if (code != 200) throw errorFor(code, model)
+
+        val name = StringBuilder()
+        val args = StringBuilder()
+        var finish: String? = null
+        var done = false
+        try {
+            BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val payload = line.substring(5).trim()
+                    if (payload.isEmpty()) continue
+                    if (payload == "[DONE]") {
+                        done = true
+                        break
+                    }
+                    val chunk = try {
+                        JSONObject(payload)
+                    } catch (_: Exception) {
+                        throw VisionException.InvalidResponse
+                    }
+                    val choice = chunk.optJSONArray("choices")?.optJSONObject(0) ?: continue
+                    val delta = choice.optJSONObject("delta")
+                    val calls = delta?.optJSONArray("tool_calls")
+                    if (calls != null) {
+                        for (i in 0 until calls.length()) {
+                            val call = calls.getJSONObject(i)
+                            if (call.optInt("index", 0) != 0) continue
+                            val fn = call.optJSONObject("function") ?: continue
+                            if (fn.has("name")) name.append(fn.optString("name"))
+                            if (fn.has("arguments")) args.append(fn.optString("arguments"))
+                        }
+                    }
+                    if (!choice.isNull("finish_reason")) {
+                        finish = choice.optString("finish_reason")
+                    }
+                }
+            }
+        } catch (e: VisionException) {
+            throw e
+        } catch (_: IOException) {
+            throw VisionException.Network
+        }
+        if (!done || finish != "tool_calls" || name.toString() != VisionPrompt.TOOL) {
+            throw VisionException.InvalidResponse
+        }
+        return args.toString().takeIf { it.isNotEmpty() } ?: throw VisionException.InvalidResponse
+    }
+
+    /** arguments 是一段 JSON 字符串，字段必须与 schema 完全一致，多一个少一个都不收 */
+    private fun decodeArguments(raw: String): ExtractedPayment {
+        val obj = try {
+            JSONObject(raw)
+        } catch (_: Exception) {
+            throw VisionException.InvalidResponse
+        }
+        val keys = obj.keys().asSequence().toSet()
+        if (keys != VisionPrompt.FIELDS) throw VisionException.InvalidResponse
+
+        val kind = PaymentKind.of(obj.optString("kind")) ?: throw VisionException.InvalidResponse
+        val amount = obj.opt("amount_cents")
+        val cents = when (amount) {
+            is Int -> amount.toLong()
+            is Long -> amount
+            is Number -> amount.toLong()
+            else -> throw VisionException.InvalidResponse
+        }
+        fun str(key: String): String? = if (obj.isNull(key)) null else obj.optString(key).ifEmpty { null }
+        return ExtractedPayment(
+            kind = kind,
+            amountCents = cents,
+            merchant = str("merchant"),
+            paidAt = str("paid_at"),
+            category = str("category")
+        )
+    }
+
+    private fun status(conn: HttpURLConnection): Int = try {
+        conn.responseCode
+    } catch (_: IOException) {
+        throw VisionException.Network
+    }
+
+    private fun errorFor(code: Int, model: VisionModel): VisionException = when (code) {
+        400, 404 -> VisionException.ModelUnavailable(model.id)
+        401, 403 -> VisionException.Credentials(model.provider)
+        402 -> VisionException.Balance
+        429 -> VisionException.RateLimited
+        else -> VisionException.Service
+    }
+}
+
+/** 识别失败的原因，文案直接给用户看 */
+sealed class VisionException(message: String) : Exception(message) {
+    object MissingKey : VisionException("还没有填 API Key。去「设置 → 截图识别」里填一个再试。")
+    object Network : VisionException("连不上识别服务，检查一下网络。")
+    object Balance : VisionException("识别服务的账户余额不足。")
+    object RateLimited : VisionException("请求太频繁了，等一会儿再试。")
+    object Service : VisionException("识别服务暂时处理不了这张图。")
+    object InvalidResponse : VisionException("模型返回的字段不完整或不合规，轻记没有保存。重试或换个模型。")
+    object CaptureFailed : VisionException("截屏失败，再点一次悬浮球试试。")
+    object CaptureNeedsPermission : VisionException("还没有截屏权限。去「设置 → 截图识别」里授权一次。")
+    class ModelUnavailable(id: String) : VisionException("服务商不接受 $id 的请求，换个模型试试。")
+    class Credentials(provider: VisionProvider) :
+        VisionException("${provider.title} 的 API Key 无效，或者这个 Key 没有模型权限。")
+}
