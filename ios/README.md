@@ -1,6 +1,37 @@
 # 轻记 iOS
 
-iOS 客户端，开发中。
+iOS 客户端使用 SwiftUI，支持 iOS 17 及以上。账本首页聚合月度收支与结余、分类统计和按日明细。支持按分类或备注搜索当月记录，以及新增、编辑和删除账目。账目以整数分保存在设备本地。
+
+## 开发和运行
+
+用 Xcode 打开 `ios/Qingji.xcodeproj`，选择 `Qingji` 方案。运行到 iPhone 前，在 Signing & Capabilities 为目标选择本机的开发团队。
+
+在仓库根目录执行以下命令可构建模拟器版本。
+
+```sh
+xcodebuild -project ios/Qingji.xcodeproj -scheme Qingji -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+```
+
+在仓库根目录运行支付截图与账本回归测试。
+
+```sh
+qa_dir="$(mktemp -d)"
+xcrun swiftc ios/Qingji/{LedgerEntry,LedgerStore,DeepSeekPaymentRecognition}.swift \
+  ios/Tests/PaymentRecognitionTests.swift -o "$qa_dir/payment-tests" &&
+  "$qa_dir/payment-tests"
+```
+
+## 支付截图记账
+
+轻记将选定的支付结果或账单详情截图发送给 DeepSeek 的 `deepseek-flash`，提取实付金额、商户和明确的支付时间。快捷指令在后台保存识别出的支出，保留付款界面。账本里的截图按钮也支持从相册选图，核对后手动保存。首次使用需在「DeepSeek 设置」保存 API Key。密钥保存在设备钥匙串。
+
+在 iOS 18 或更新版本上，可以把这个流程绑定到辅助触控的小圆点。
+
+1. 在「快捷指令」里新建一个快捷指令，命名为「轻记支付记账」。
+2. 先添加系统的「截屏」操作，再添加轻记的「识别支付截图」操作。把「截图」输入设为上一步的截屏结果。
+3. 打开「设置 → 辅助功能 → 触控 → 辅助触控 → 自定操作 → 轻点两下」，选「轻记支付记账」。
+4. 在微信或支付宝的支付成功页或账单详情页双击小圆点。快捷指令显示识别进度，并在保存后显示商户、金额和时间。点「知道了」留在支付页面。iOS 18.2 及以上可点「查看这笔」进入轻记。账单详情里的支付时间会作为记账日期。
+5. 遇到重复账单或近期同商户同金额的疑似重复支出时，选择「跳过」或「仍要记一笔」。金额不明确时会提示重试。
 
 ## 和 Android 版的关系
 
@@ -21,5 +52,5 @@ Android 版在 `android/`，功能与交互已经定型（见根目录 `README.m
 ## 约定
 
 - 代码只放 `ios/`，不要污染 `android/` 或仓库根
-- 分支走 `ios/develop` → `ios/master`，与 Android 的 `develop` → `master` 平行
-- 具体技术栈（SwiftUI / KMP）尚未确定，定了之后补到这里
+- 临时功能分支从 `ios/develop` 创建，验证后合入 `ios/develop`，稳定版本再合入 `ios/master`
+- Android 分支使用 `android/develop` → `android/master`
