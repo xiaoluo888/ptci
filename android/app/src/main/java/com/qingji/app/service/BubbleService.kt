@@ -259,7 +259,7 @@ class BubbleService : Service() {
         val pkg = currentPkg
         // 没配 Key 就别走视觉模型：老用户升级上来还是原来的读屏流程，不会点一下就报错
         val keyMissing = App.prefs.visionOn && !App.prefs.hasKey(App.prefs.visionModel.provider)
-        if (App.prefs.visionOn && !keyMissing && ScreenCapture.ready) {
+        if (App.prefs.visionOn && !keyMissing && ScreenCapture.canCapture()) {
             recognizeByScreenshot(pkg)
             return
         }
@@ -286,7 +286,7 @@ class BubbleService : Service() {
                 val jpeg = when (shot) {
                     is ScreenCapture.Shot.Ok -> shot.jpeg
                     ScreenCapture.Shot.NotReady -> {
-                        fail("截屏通道断了，去设置里重新授权一次。", needsCapture = true)
+                        fail("现在截不了屏：读屏没开，录屏也没授权。去「设置 → 权限」开一个。", needsCapture = true)
                         return@launch
                     }
                     ScreenCapture.Shot.SizeChanged -> {
@@ -349,7 +349,7 @@ class BubbleService : Service() {
         // 球的显隐动的是 WindowManager 里的视图，只能在主线程改
         withContext(Dispatchers.Main) { setBallVisible(false) }
         delay(160)
-        val shot = ScreenCapture.grab(this)
+        val shot = ScreenCapture.grabAny(this)
         withContext(Dispatchers.Main) { setBallVisible(visibleNow()) }
         return shot
     }

@@ -1,6 +1,7 @@
 package com.qingji.app.recognize
 
 import android.util.Base64
+import com.qingji.app.util.Trace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -37,7 +38,8 @@ object VisionClient {
     private fun post(conn: HttpURLConnection, body: String) {
         try {
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-        } catch (_: IOException) {
+        } catch (e: IOException) {
+            Trace.d("vision post failed: $e")
             throw VisionException.Network
         }
     }
@@ -207,7 +209,8 @@ object VisionClient {
 
     private fun status(conn: HttpURLConnection): Int = try {
         conn.responseCode
-    } catch (_: IOException) {
+    } catch (e: IOException) {
+        Trace.d("vision status failed: $e")
         throw VisionException.Network
     }
 

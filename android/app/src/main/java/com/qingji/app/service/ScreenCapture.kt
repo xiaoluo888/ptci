@@ -142,6 +142,47 @@ object ScreenCapture {
         projection = null
     }
 
+    /**
+     * 现在能不能截屏。无障碍的静默截图（API 30+）和录屏任一可用即可。
+     * 注意不能只看 [ready]——那只代表录屏，静默截图根本不需要它。
+     */
+    fun canCapture(): Boolean =
+        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && PayAccessibilityService.instance != null) || ready
+
+    /**
+     * 截一张图。**先走无障碍的静默截图**，不行才退回录屏。
+     *
+     * 顺序不能反：录屏会在状态栏挂「屏幕共享中」并常驻一条通知，
+     * 每记一笔账就亮一次，用户会疯。无障碍截图完全没有这些痕迹。
+     */
+    suspend fun grabAny(ctx: Context): Shot {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            PayAccessibilityService.instance?.let { svc ->
+                val bmp = svc.grabFrame()
+                if (bmp != null) return finish(bmp)
+            }
+        }
+        return grab(ctx)
+    }
+
+    /** 判空 + 缩放 + 压 JPEG，三条路径共用 */
+    private fun finish(src: Bitmap): Shot {
+        var blank = false
+        val jpeg = try {
+            blank = isBlank(src)
+            val scaled = scaleDown(src)
+            if (scaled !== src) src.recycle()
+            compress(scaled).also { scaled.recycle() }
+        } catch (_: Throwable) {
+            null
+        }
+        return when {
+            blank -> Shot.Blank
+            jpeg == null -> Shot.Empty
+            else -> Shot.Ok(jpeg)
+        }
+    }
+
     /** 取当前这一帧。调用方要先把悬浮球藏起来，否则球会出现在图里。 */
     suspend fun grab(ctx: Context): Shot = withContext(Dispatchers.Default) {
         val r = reader ?: return@withContext Shot.NotReady
@@ -160,29 +201,14 @@ object ScreenCapture {
         }
         val img = image ?: return@withContext Shot.Empty
 
-        var blank = false
-        val jpeg = try {
-            val bmp = toBitmap(img)
-            if (bmp == null) {
-                null
-            } else {
-                blank = isBlank(bmp)
-                val scaled = scaleDown(bmp)
-                if (scaled !== bmp) bmp.recycle()
-                compress(scaled).also { scaled.recycle() }
-            }
-        } catch (_: Throwable) {
-            null
+        try {
+            val bmp = toBitmap(img) ?: return@withContext Shot.Empty
+            return@withContext finish(bmp)
         } finally {
             try {
                 img.close()
             } catch (_: Throwable) {
             }
-        }
-        when {
-            blank -> Shot.Blank
-            jpeg == null -> Shot.Empty
-            else -> Shot.Ok(jpeg)
         }
     }
 

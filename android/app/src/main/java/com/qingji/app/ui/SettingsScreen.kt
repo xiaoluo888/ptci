@@ -120,26 +120,28 @@ fun SettingsScreen(
                 ok = perms.overlay
             ) { Perm.openOverlaySettings(ctx) }
             Divider()
+            // 主路径：无障碍自带 takeScreenshot，静默、无录屏提示
             PermRow(
-                title = "截屏",
-                desc = if (captureReady) {
-                    "已授权，点球就截一张图交给模型认账"
-                } else {
-                    "必须开启。系统弹窗里把「应用范围」改成「共享整个屏幕」——默认的「共享一个应用」只截得到那一个 App"
-                },
-                ok = captureReady
-            ) { onRequestCapture() }
-            Divider()
-            PermRow(
-                title = "读取屏幕文字",
+                title = "读屏与静默截屏",
                 desc = if (perms.accessibility) {
-                    "已开启，截屏失败时退回读文字识别"
+                    "已开启，点球时静默截一张图，状态栏不会有录屏提示"
                 } else {
-                    "可选。截屏没授权时才会用到，不再是非开不可"
+                    "必须开启。截图走这里最干净：不弹授权、不建虚拟屏、状态栏不留痕迹"
                 },
-                ok = perms.accessibility,
-                optional = true
+                ok = perms.accessibility
             ) { Perm.openAccessibilitySettings(ctx) }
+            Divider()
+            // 兜底：读屏被系统清掉时才会用到
+            PermRow(
+                title = "录屏截图",
+                desc = if (captureReady) {
+                    "已授权，读屏被系统清掉时用它兜底"
+                } else {
+                    "可选。只有读屏不可用时才需要，会在状态栏显示「屏幕共享中」，平时别开"
+                },
+                ok = captureReady,
+                optional = true
+            ) { onRequestCapture() }
             Divider()
             PermRow(
                 title = "通知使用权",
@@ -153,7 +155,7 @@ fun SettingsScreen(
         Card {
             SwitchRow(
                 "截图识别",
-                "点球后截一张图交给模型，比读屏稳，也不怕系统升级后权限失效",
+                "点球后静默截一张图交给模型认；关掉就退回按读屏文字解析",
                 visionOn
             ) { v ->
                 visionOn = v
@@ -172,12 +174,21 @@ fun SettingsScreen(
                 desc = model.title,
                 onClick = { pickModel = true }
             )
-            Divider()
-            LinkRow(
-                title = "${model.provider.title} API Key",
-                desc = if (App.prefs.hasKey(model.provider)) "已保存，点进去可以替换" else "未填写，没填就没法识别",
-                onClick = { keyProvider = model.provider }
-            )
+            // 两家的 Key 各留一行，都常驻可见：
+            // 只显示当前服务商那一个，换 Key 就得先切服务商，很容易以为填不了
+            VisionProvider.entries.forEach { provider ->
+                Divider()
+                val inUse = provider == model.provider
+                val saved = App.prefs.hasKey(provider)
+                LinkRow(
+                    title = "${provider.title} API Key",
+                    desc = buildString {
+                        if (inUse) append("当前模型在用 · ")
+                        append(if (saved) "已保存，点进去可以替换" else "未填写")
+                    },
+                    onClick = { keyProvider = provider }
+                )
+            }
             Divider()
             Column(Modifier.padding(vertical = 10.dp)) {
                 Text(
