@@ -8,9 +8,15 @@ enum EntryDirection: String, CaseIterable, Identifiable {
 
     var categories: [String] {
         switch self {
-        case .expense: ["餐饮", "交通", "购物", "日用", "住房", "娱乐", "医疗", "其他"]
-        case .income: ["工资", "奖金", "转账", "退款", "其他"]
+        case .expense: ["餐饮", "交通", "购物", "日用", "娱乐", "医疗", "居住", "通讯", "教育", "人情", "其他"]
+        case .income: ["工资", "奖金", "报销", "退款", "红包", "转账", "投资", "其他"]
         }
+    }
+
+    func normalizedCategory(_ name: String?) -> String {
+        let value = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if self == .expense && value == "住房" { return "居住" }
+        return categories.contains(value) ? value : "其他"
     }
 
     func icon(for category: String) -> String {
@@ -19,11 +25,16 @@ enum EntryDirection: String, CaseIterable, Identifiable {
         case "交通": "tram"
         case "购物": "bag"
         case "日用": "basket"
-        case "住房": "house"
+        case "居住", "住房": "house"
         case "娱乐": "gamecontroller"
         case "医疗": "cross.case"
+        case "通讯": "phone"
+        case "教育": "book"
+        case "人情", "红包": "gift"
         case "工资": "briefcase"
         case "奖金": "gift"
+        case "报销": "receipt"
+        case "投资": "chart.line.uptrend.xyaxis"
         case "转账", "退款": "arrow.left.arrow.right"
         default: self == .income ? "arrow.down.left" : "arrow.up.right"
         }
@@ -51,10 +62,12 @@ struct LedgerEntry: Codable, Identifiable {
     }
 
     func matches(_ search: String) -> Bool {
-        category.localizedStandardContains(search) || note.localizedStandardContains(search)
+        category.localizedStandardContains(search) || displayCategory.localizedStandardContains(search)
+            || note.localizedStandardContains(search)
     }
 
     var direction: EntryDirection { isIncome ? .income : .expense }
+    var displayCategory: String { direction.normalizedCategory(category) }
 }
 
 struct LedgerTotals {
@@ -80,7 +93,7 @@ struct LedgerTotals {
 
     static func byCategory(_ entries: [LedgerEntry], direction: EntryDirection) -> [CategoryTotal] {
         let matching = entries.filter { $0.direction == direction }
-        return Dictionary(grouping: matching, by: \.category)
+        return Dictionary(grouping: matching, by: \.displayCategory)
             .map { category, records in
                 CategoryTotal(category: category, cents: records.reduce(0) { $0 + $1.amountInCents })
             }

@@ -21,11 +21,11 @@ struct EntryEditor: View {
         self.entry = entry
         self.onSave = onSave
         self.paymentDraft = paymentDraft
-        let direction = entry?.direction ?? .expense
+        let direction = entry?.direction ?? paymentDraft?.kind.direction ?? .expense
         let cents = entry?.amountInCents ?? paymentDraft?.amountInCents
         _direction = State(initialValue: direction)
         _amount = State(initialValue: cents.map(Money.editableAmount) ?? "")
-        _category = State(initialValue: entry?.category ?? (paymentDraft == nil ? direction.categories[0] : "其他"))
+        _category = State(initialValue: entry?.displayCategory ?? paymentDraft?.category ?? direction.categories[0])
         _note = State(initialValue: entry?.note ?? paymentDraft?.merchant ?? "")
         _date = State(initialValue: entry?.date ?? paymentDraft?.paidAt ?? date)
     }
@@ -51,8 +51,8 @@ struct EntryEditor: View {
                         .accessibilityLabel("金额（元）")
                     if let paymentDraft {
                         Text(paymentDraft.amountInCents == nil
-                            ? "没认出实付金额，请手动填写。"
-                            : "请核对实付金额后保存。")
+                            ? "没认出交易金额，请手动填写。"
+                            : "请核对金额和分类后保存。")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }

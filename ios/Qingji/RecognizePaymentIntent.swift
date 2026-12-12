@@ -14,7 +14,7 @@ final class PaymentInbox: ObservableObject {
 @available(iOS 18.0, *)
 struct RecognizePaymentIntent: ProgressReportingIntent {
     static let title: LocalizedStringResource = "识别支付截图"
-    static let description = IntentDescription("识别实付金额，在后台记账并显示结果。")
+    static let description = IntentDescription("识别交易金额、方向和分类，在后台记账并显示结果。")
     static let openAppWhenRun = false
 
     @available(iOS 26.0, *)
@@ -27,19 +27,29 @@ struct RecognizePaymentIntent: ProgressReportingIntent {
         Summary("识别支付截图 \(\.$screenshot)")
     }
 
-    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog & ShowsSnippetView {
         progress.totalUnitCount = 3
         progress.localizedDescription = "正在识别账单"
         progress.completedUnitCount = 1
+        defer { progress.completedUnitCount = 3 }
         let data = screenshot.data
         let draft = try await PaymentRecognition.recognize(data)
         try Task.checkCancellation()
-        guard let cents = draft.amountInCents else { throw PaymentShortcutError.amountNotRecognized }
+        if draft.kind == .internalTransfer {
+            let message = draft.internalTransferMessage
+            return .result(value: message, dialog: "\(message)", view: Text(message).padding(12))
+        }
+        guard let direction = draft.kind.direction, let cents = draft.amountInCents else {
+            throw PaymentShortcutError.amountNotRecognized
+        }
         progress.completedUnitCount = 2
         let receiptIdentity = draft.paidAt.flatMap { date in
             draft.merchant.isEmpty ? nil : "\(Int64(date.timeIntervalSince1970))|\(cents)|\(draft.merchant)"
         }
-        let fingerprint = SHA256.hash(data: receiptIdentity.map { Data($0.utf8) } ?? data)
+        let receiptBytes = receiptIdentity.map { Data($0.utf8) } ?? data
+        // 保留旧版支出指纹，同时让同笔金额的付款、收款和退款各自去重。
+        let fingerprintBytes = draft.kind == .expense ? receiptBytes : Data("\(draft.kind.fingerprintNamespace)|".utf8) + receiptBytes
+        let fingerprint = SHA256.hash(data: fingerprintBytes)
             .map { String(format: "%02x", $0) }.joined()
         let now = Date()
         let save: (Bool) async throws -> PaymentSaveResult = { allowDuplicate in
@@ -49,6 +59,8 @@ struct RecognizePaymentIntent: ProgressReportingIntent {
                     cents: cents,
                     merchant: draft.merchant,
                     paidAt: draft.paidAt,
+                    direction: direction,
+                    category: draft.category,
                     fingerprint: fingerprint,
                     hasReceiptIdentity: receiptIdentity != nil,
                     allowDuplicate: allowDuplicate,
@@ -59,43 +71,51 @@ struct RecognizePaymentIntent: ProgressReportingIntent {
             }
         }
         let result = try await save(false)
-        progress.completedUnitCount = 3
 
         let entry: LedgerEntry
         if case .duplicate(let previous) = result {
             guard try await showCard(
                 PaymentShortcutCard(entry: previous, duplicate: true),
-                dialog: "这笔支出可能已记过。要再记一笔吗？",
+                dialog: "这笔交易可能已记过。要再记一笔吗？",
                 primary: "仍要记一笔",
                 secondary: "跳过"
             ) else {
-                return .result(value: "已跳过重复支出")
+                return .result(value: "已跳过重复记录", dialog: "已跳过重复记录")
             }
             entry = try await save(true).entry
         } else {
             entry = result.entry
         }
 
-        let message = "已记支出 \(Money.format(entry.amountInCents))"
+        let directionLabel = entry.displayCategory == "退款" ? "退款" : entry.direction.rawValue
+        let message = "已记\(directionLabel) \(Money.format(entry.amountInCents)) · \(entry.displayCategory)"
         let card = PaymentShortcutCard(entry: entry, duplicate: false)
+        let viewedCard: Bool?
         if #available(iOS 18.2, *) {
-            let shouldOpen = try? await showCard(card, dialog: "已记账", primary: "查看这笔", secondary: "知道了")
-            if shouldOpen == true {
-                return .result(value: message, opensIntent: OpenRecordedPaymentIntent(id: entry.id))
+            viewedCard = try? await showCard(card, dialog: "已记账", primary: "查看这笔", secondary: "知道了")
+            if viewedCard == true {
+                var opened = IntentResultContainer.result(
+                    value: message, opensIntent: OpenRecordedPaymentIntent(id: entry.id), dialog: "\(message)", view: EmptyView()
+                )
+                opened.dialog = nil
+                return opened
             }
         } else {
-            _ = try? await showCard(
-                card,
-                dialog: "已记账",
-                primary: "知道了",
-                secondary: "关闭"
-            )
+            viewedCard = try? await showCard(card, dialog: "已记账", primary: "知道了", secondary: "关闭")
         }
-        return .result(value: message)
+        // 辅助触控可能无法展示交互卡片，此时把结果交给快捷指令展示。
+        if viewedCard == nil {
+            return .result(value: message, dialog: "\(message)", view: card)
+        }
+        var completed = IntentResultContainer.result(
+            value: message, dialog: "\(message)", view: EmptyView()
+        )
+        completed.dialog = nil
+        return completed
     }
 
     private func showCard(
-        _ card: PaymentShortcutCard,
+        _ card: some View,
         dialog: IntentDialog,
         primary: LocalizedStringResource,
         secondary: LocalizedStringResource
@@ -156,7 +176,7 @@ private struct PaymentShortcutCard: View {
             .foregroundStyle(duplicate ? Color.orange : Color.teal)
 
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(entry.note.isEmpty ? "支出" : entry.note)
+                Text(entry.note.isEmpty ? entry.direction.rawValue : entry.note)
                     .font(.headline)
                     .lineLimit(2)
                 Spacer()
@@ -165,6 +185,9 @@ private struct PaymentShortcutCard: View {
                     .fixedSize()
             }
             Text(entry.date, format: .dateTime.month().day().hour().minute())
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Label(entry.displayCategory, systemImage: entry.direction.icon(for: entry.displayCategory))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             if duplicate {
@@ -185,7 +208,7 @@ private enum PaymentShortcutError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .amountNotRecognized: "轻记没认出实付金额。请停在支付成功页或账单详情页重试。"
+        case .amountNotRecognized: "轻记没能确认交易金额或收支方向。请打开已完成的支付、收款或退款详情再试。"
         case .saveFailed: "轻记暂时无法写入账本。"
         }
     }

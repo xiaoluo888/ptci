@@ -101,7 +101,11 @@ struct LedgerView: View {
                     }
                     let draft = try await PaymentRecognition.recognize(data)
                     try Task.checkCancellation()
-                    paymentInbox.pending = draft
+                    if draft.kind == .internalTransfer {
+                        screenshotError = draft.internalTransferMessage
+                    } else {
+                        paymentInbox.pending = draft
+                    }
                 } catch {
                     if !Task.isCancelled { screenshotError = paymentErrorMessage(error) }
                 }
@@ -320,7 +324,7 @@ private struct EntryRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: entry.direction.icon(for: entry.category))
+            Image(systemName: entry.direction.icon(for: entry.displayCategory))
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(entry.isIncome ? LedgerColors.income : LedgerColors.expense)
                 .frame(width: 36, height: 36)
@@ -331,7 +335,7 @@ private struct EntryRow: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(entry.category)
+                Text(entry.displayCategory)
                     .font(.subheadline.weight(.semibold))
                 HStack(spacing: 5) {
                     Text(entry.date, format: .dateTime.hour(.defaultDigits(amPM: .omitted)).minute())

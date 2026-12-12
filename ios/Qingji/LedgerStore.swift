@@ -41,20 +41,21 @@ final class LedgerStore: ObservableObject {
         try persist(entries.filter { $0.id != id })
     }
 
-    func saveRecognizedPayment(cents: Int64, merchant: String, paidAt: Date?, fingerprint: String,
-                               hasReceiptIdentity: Bool, allowDuplicate: Bool = false,
+    func saveRecognizedPayment(cents: Int64, merchant: String, paidAt: Date?, direction: EntryDirection,
+                               category: String, fingerprint: String, hasReceiptIdentity: Bool, allowDuplicate: Bool = false,
                                now: Date = Date()) throws -> PaymentSaveResult {
         let prefix = hasReceiptIdentity ? "receipt:" : "screenshot:"
         let key = prefix + fingerprint
         let date = paidAt ?? now
         if !allowDuplicate {
-            if let previous = entries.first(where: { $0.paymentFingerprint == key }) {
+            if let previous = entries.first(where: { $0.direction == direction && $0.paymentFingerprint == key }) {
                 return .duplicate(previous)
             }
             // 缺少支付时间时，重复截屏的状态栏仍会变化。对近期、同商户、同金额的记录只给提示。
             if !merchant.isEmpty, let previous = entries.first(where: {
                 guard let previousKey = $0.paymentFingerprint else { return false }
-                return !$0.isIncome && $0.amountInCents == cents && $0.note == merchant
+                return $0.direction == direction && $0.amountInCents == cents && $0.note == merchant
+                    && ($0.category == "退款") == (category == "退款")
                     && (!hasReceiptIdentity || previousKey.hasPrefix("screenshot:"))
                     && abs($0.date.timeIntervalSince(date)) <= 90
             }) {
@@ -63,8 +64,8 @@ final class LedgerStore: ObservableObject {
         }
         let entry = LedgerEntry(
             amountInCents: cents,
-            direction: .expense,
-            category: "其他",
+            direction: direction,
+            category: direction.normalizedCategory(category),
             note: merchant,
             date: date,
             paymentFingerprint: key
