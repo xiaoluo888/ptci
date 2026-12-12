@@ -257,7 +257,9 @@ class BubbleService : Service() {
         // 连点两下会抢同一个 ImageReader，第二次必然空手，直接忽略
         if (busy) return
         val pkg = currentPkg
-        if (App.prefs.visionOn && ScreenCapture.ready) {
+        // 没配 Key 就别走视觉模型：老用户升级上来还是原来的读屏流程，不会点一下就报错
+        val keyMissing = App.prefs.visionOn && !App.prefs.hasKey(App.prefs.visionModel.provider)
+        if (App.prefs.visionOn && !keyMissing && ScreenCapture.ready) {
             recognizeByScreenshot(pkg)
             return
         }
@@ -266,12 +268,12 @@ class BubbleService : Service() {
             readByText(svc, pkg)
             return
         }
-        val message = if (App.prefs.visionOn) {
-            "截屏识别还没授权。授权一次之后，点球就能直接认账。"
-        } else {
-            "读屏没开，截屏识别也关着，暂时没法自动认账。"
+        val message = when {
+            keyMissing -> "截图识别还没配好：去「设置 → 识别」填一个 API Key，或者开一下读屏。"
+            App.prefs.visionOn -> "截屏识别还没授权。授权一次之后，点球就能直接认账。"
+            else -> "读屏没开，截屏识别也关着，暂时没法自动认账。"
         }
-        showCard(CardState.Failed(message, needsCapture = App.prefs.visionOn))
+        showCard(CardState.Failed(message, needsCapture = App.prefs.visionOn && !keyMissing))
     }
 
     private fun recognizeByScreenshot(pkg: String) {
