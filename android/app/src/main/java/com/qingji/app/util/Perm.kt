@@ -1,11 +1,13 @@
 package com.qingji.app.util
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import com.qingji.app.service.PayAccessibilityService
+import com.qingji.app.service.PayNotificationListener
 
 object Perm {
 
@@ -13,21 +15,23 @@ object Perm {
 
     fun hasAccessibility(ctx: Context): Boolean {
         if (PayAccessibilityService.isConnected()) return true
-        val enabled = Settings.Secure.getString(
-            ctx.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        return enabled.split(':').any {
-            it.contains(ctx.packageName) && it.contains("PayAccessibilityService")
-        }
+        return anyEnabled(ctx, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, PayAccessibilityService::class.java)
     }
 
-    fun hasNotificationListener(ctx: Context): Boolean {
-        val enabled = Settings.Secure.getString(
-            ctx.contentResolver,
-            "enabled_notification_listeners"
-        ) ?: return false
-        return enabled.split(':').any { it.contains(ctx.packageName) }
+    fun hasNotificationListener(ctx: Context): Boolean =
+        anyEnabled(ctx, "enabled_notification_listeners", PayNotificationListener::class.java)
+
+    /**
+     * 判断某个组件是不是真的被启用了。
+     *
+     * 不能用 `contains(packageName)`：正式版 `com.qingji.app` 会误判成 dev 版
+     * `com.qingji.app.dev` 也启用了（前者是后者的前缀），结果设置页显示「已开启」，
+     * 实际截图识别根本没服务可用，用户还找不到原因。这里按 `包名/类名` 精确比对。
+     */
+    private fun anyEnabled(ctx: Context, key: String, cls: Class<*>): Boolean {
+        val enabled = Settings.Secure.getString(ctx.contentResolver, key) ?: return false
+        val want = ComponentName(ctx, cls)
+        return enabled.split(':').any { ComponentName.unflattenFromString(it) == want }
     }
 
     fun hasNotificationPermission(ctx: Context): Boolean =
