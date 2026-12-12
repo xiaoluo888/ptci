@@ -16,14 +16,18 @@ xcodebuild -project ios/Qingji.xcodeproj -scheme Qingji -destination 'generic/pl
 
 ```sh
 qa_dir="$(mktemp -d)"
-xcrun swiftc ios/Qingji/{LedgerEntry,LedgerStore,DeepSeekPaymentRecognition}.swift \
+xcrun swiftc ios/Qingji/{LedgerEntry,LedgerStore,PaymentRecognition}.swift \
   ios/Tests/PaymentRecognitionTests.swift -o "$qa_dir/payment-tests" &&
   "$qa_dir/payment-tests"
 ```
 
 ## 支付截图记账
 
-轻记将选定的支付结果或账单详情截图发送给 DeepSeek 的 `deepseek-flash`，提取实付金额、商户和明确的支付时间。快捷指令在后台保存识别出的支出，保留付款界面。账本里的截图按钮也支持从相册选图，核对后手动保存。首次使用需在「DeepSeek 设置」保存 API Key。密钥保存在设备钥匙串。
+轻记将选定的支付结果或账单详情截图发送给当前选中的模型，提取实付金额、商户和明确的支付时间。快捷指令在后台保存识别出的支出，保留付款界面。账本里的截图按钮也支持从相册选图，核对后手动保存。
+
+在账本右上角点齿轮打开「识别模型」，选择 DeepSeek 或阿里云百炼，再保存对应的 API Key。两家的 Key 分别存入设备钥匙串。百炼使用北京地域的兼容接口。识别默认关闭思考，百炼的 `glm-5.4` 仅支持思考模式，选择它时需要主动开启。
+
+DeepSeek 使用 `deepseek-flash`。百炼可选 `qwen4-max`、`glm-5.4`、`kimi-k3.1-pro`、`deepseek-v4.1-flash-1017`、`deepseek-v4.1-flash` 和 `qwen4-35b-a3b`。
 
 在 iOS 18 或更新版本上，可以把这个流程绑定到辅助触控的小圆点。
 

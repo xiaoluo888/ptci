@@ -6,8 +6,49 @@ struct PaymentRecognitionTests {
     static func main() throws {
         func decode(_ contents: String, finishReason: String = "stop") throws -> PaymentDraft {
             let response = ["choices": [["finish_reason": finishReason, "message": ["content": contents]]]]
-            return try DeepSeekPaymentRecognition.decode(JSONSerialization.data(withJSONObject: response))
+            return try PaymentRecognition.decode(JSONSerialization.data(withJSONObject: response))
         }
+
+        precondition(PaymentModel.bailianModels.map(\.rawValue) == [
+            "qwen4-max", "glm-5.4", "kimi-k3.1-pro", "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash", "qwen4-35b-a3b"
+        ])
+        let deepSeekKeychain = PaymentAPIKey.item(for: .deepSeek)
+        let bailianKeychain = PaymentAPIKey.item(for: .bailian)
+        precondition(deepSeekKeychain.values.contains { ($0 as? String) == "com.qingji.app.ios.deepseek" })
+        precondition(bailianKeychain.values.contains { ($0 as? String) == "com.qingji.app.ios.bailian" })
+
+        for model in PaymentModel.allCases {
+            let request = try PaymentRecognition.makeRequest(model: model, image: Data([0x01]), key: "sk-test")
+            let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            let messages = body["messages"] as! [[String: Any]]
+            let input = messages[1]["content"] as! [[String: Any]]
+            precondition(input.contains { $0["type"] as? String == "image_url" })
+            precondition(body["model"] as? String == model.rawValue)
+            if model.provider == .bailian {
+                precondition(request.url?.host == "dashscope.aliyuncs.com")
+                precondition(body["enable_thinking"] as? Bool == model.requiresThinking && body["stream"] as? Bool == true)
+                precondition(body["thinking"] == nil && body["temperature"] == nil)
+            } else {
+                precondition(request.url?.host == "api.deepseek.com")
+                precondition((body["thinking"] as? [String: String])?["type"] == "disabled")
+                precondition(body["enable_thinking"] == nil)
+            }
+        }
+
+        var stream = PaymentRecognition.StreamReply()
+        _ = try stream.consume(#"data: {"choices":[{"delta":{"content":"{\"amount_cents\":442"}}]}"#)
+        _ = try stream.consume(#"data: {"choices":[{"delta":{"content":"}"},"finish_reason":"stop"}]}"#)
+        precondition((try? stream.payment()) == nil)
+        _ = try stream.consume("data: [DONE]")
+        let streamed = try stream.payment()
+        precondition(streamed.amountInCents == 442)
+        precondition((try? stream.consume(#"data: {"choices":[{"delta":{"reasoning_content":"thinking"}}]}"#)) == nil)
+        var thinkingStream = PaymentRecognition.StreamReply(allowsThinking: true)
+        _ = try thinkingStream.consume(#"data: {"choices":[{"delta":{"reasoning_content":"thinking"}}]}"#)
+        _ = try thinkingStream.consume(#"data: {"choices":[{"delta":{"content":"{\"amount_cents\":442}"},"finish_reason":"stop"}]}"#)
+        _ = try thinkingStream.consume("data: [DONE]")
+        let thinkingDraft = try thinkingStream.payment()
+        precondition(thinkingDraft.amountInCents == 442)
 
         let recognized = try decode(#"{"amount_cents":442,"merchant":"示例菜场","paid_at":"2026-12-10 20:37:56"}"#)
         precondition(recognized.amountInCents == 442 && recognized.merchant == "示例菜场" && recognized.paidAt != nil)
@@ -54,6 +95,6 @@ struct PaymentRecognitionTests {
         guard case .saved(let capturedEntry) = captured, case .duplicate(let possibleDuplicate) = capturedAgain,
               case .saved = unrelated else { preconditionFailure("Unexpected recent payment match") }
         precondition(capturedEntry.id == possibleDuplicate.id && store.entries.count == 6)
-        print("DeepSeek 响应校验、旧账本兼容、后台保存及重复账单检查通过")
+        print("服务商配置、模型请求、响应校验及后台账本写入检查通过")
     }
 }

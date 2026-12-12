@@ -12,8 +12,9 @@
 		A00000000000000000000013 /* LedgerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000023 /* LedgerView.swift */; };
 		A00000000000000000000014 /* EntryEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000024 /* EntryEditor.swift */; };
 		A00000000000000000000015 /* LedgerSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000026 /* LedgerSummary.swift */; };
-		A00000000000000000000016 /* DeepSeekPaymentRecognition.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000027 /* DeepSeekPaymentRecognition.swift */; };
+		A00000000000000000000016 /* PaymentRecognition.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000027 /* PaymentRecognition.swift */; };
 		A00000000000000000000017 /* RecognizePaymentIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000028 /* RecognizePaymentIntent.swift */; };
+		A00000000000000000000018 /* PaymentModelSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000029 /* PaymentModelSettings.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -24,8 +25,9 @@
 		A00000000000000000000024 /* EntryEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EntryEditor.swift; sourceTree = "<group>"; };
 		A00000000000000000000025 /* Qingji.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = Qingji.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A00000000000000000000026 /* LedgerSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerSummary.swift; sourceTree = "<group>"; };
-		A00000000000000000000027 /* DeepSeekPaymentRecognition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepSeekPaymentRecognition.swift; sourceTree = "<group>"; };
+		A00000000000000000000027 /* PaymentRecognition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaymentRecognition.swift; sourceTree = "<group>"; };
 		A00000000000000000000028 /* RecognizePaymentIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecognizePaymentIntent.swift; sourceTree = "<group>"; };
+		A00000000000000000000029 /* PaymentModelSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaymentModelSettings.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -46,8 +48,9 @@
 				A00000000000000000000023 /* LedgerView.swift */,
 				A00000000000000000000024 /* EntryEditor.swift */,
 				A00000000000000000000026 /* LedgerSummary.swift */,
-				A00000000000000000000027 /* DeepSeekPaymentRecognition.swift */,
+				A00000000000000000000027 /* PaymentRecognition.swift */,
 				A00000000000000000000028 /* RecognizePaymentIntent.swift */,
+				A00000000000000000000029 /* PaymentModelSettings.swift */,
 			);
 			path = Qingji;
 			sourceTree = "<group>";
@@ -112,8 +115,9 @@
 				A00000000000000000000013 /* LedgerView.swift in Sources */,
 				A00000000000000000000014 /* EntryEditor.swift in Sources */,
 				A00000000000000000000015 /* LedgerSummary.swift in Sources */,
-				A00000000000000000000016 /* DeepSeekPaymentRecognition.swift in Sources */,
+				A00000000000000000000016 /* PaymentRecognition.swift in Sources */,
 				A00000000000000000000017 /* RecognizePaymentIntent.swift in Sources */,
+				A00000000000000000000018 /* PaymentModelSettings.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -165,14 +169,14 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "轻记";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");
-				MARKETING_VERSION = 0.1.1;
+				MARKETING_VERSION = 0.1.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.qingji.app.ios;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -184,14 +188,14 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "轻记";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");
-				MARKETING_VERSION = 0.1.1;
+				MARKETING_VERSION = 0.1.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.qingji.app.ios;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

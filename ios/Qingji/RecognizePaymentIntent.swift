@@ -32,7 +32,7 @@ struct RecognizePaymentIntent: ProgressReportingIntent {
         progress.localizedDescription = "正在识别账单"
         progress.completedUnitCount = 1
         let data = screenshot.data
-        let draft = try await DeepSeekPaymentRecognition.recognize(data)
+        let draft = try await PaymentRecognition.recognize(data)
         try Task.checkCancellation()
         guard let cents = draft.amountInCents else { throw PaymentShortcutError.amountNotRecognized }
         progress.completedUnitCount = 2

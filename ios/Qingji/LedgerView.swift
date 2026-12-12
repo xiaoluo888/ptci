@@ -10,8 +10,7 @@ struct LedgerView: View {
     @State private var activeSheet: LedgerSheet?
     @State private var selectedScreenshot: PhotosPickerItem?
     @State private var screenshotError: String?
-    @State private var showingDeepSeekSettings = false
-    @State private var deepSeekKey = ""
+    @State private var showingModelSettings = false
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -62,11 +61,11 @@ struct LedgerView: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
-                        showingDeepSeekSettings = true
+                        showingModelSettings = true
                     } label: {
                         Image(systemName: "gearshape")
                     }
-                    .accessibilityLabel("DeepSeek 设置")
+                    .accessibilityLabel("识别模型")
                 }
                 ToolbarItem(placement: .primaryAction) {
                     if !ledger.loadFailed {
@@ -100,7 +99,7 @@ struct LedgerView: View {
                     guard let data = try await item.loadTransferable(type: Data.self) else {
                         throw PaymentRecognitionError.unreadableScreenshot
                     }
-                    let draft = try await DeepSeekPaymentRecognition.recognize(data)
+                    let draft = try await PaymentRecognition.recognize(data)
                     try Task.checkCancellation()
                     paymentInbox.pending = draft
                 } catch {
@@ -111,7 +110,7 @@ struct LedgerView: View {
             .task {
                 #if DEBUG
                 do {
-                    try DeepSeekKey.importDevelopmentConfig()
+                    try PaymentAPIKey.importDevelopmentConfig()
                 } catch {
                     screenshotError = paymentErrorMessage(error)
                 }
@@ -125,16 +124,8 @@ struct LedgerView: View {
             } message: {
                 Text(screenshotError ?? "")
             }
-            .alert("DeepSeek 设置", isPresented: $showingDeepSeekSettings) {
-                SecureField("API Key", text: $deepSeekKey)
-                Button("取消", role: .cancel) { deepSeekKey = "" }
-                Button("保存") {
-                    defer { deepSeekKey = "" }
-                    do { try DeepSeekKey.save(deepSeekKey) }
-                    catch { screenshotError = paymentErrorMessage(error) }
-                }
-            } message: {
-                Text("截图会发送给 DeepSeek 识别。API Key 保存在这台设备的钥匙串中。")
+            .sheet(isPresented: $showingModelSettings) {
+                PaymentModelSettings()
             }
             .onChange(of: paymentInbox.pending, initial: true) { _, draft in
                 showPayment(draft)
