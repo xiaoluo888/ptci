@@ -1,0 +1,230 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A00000000000000000000010 /* QingjiApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000020 /* QingjiApp.swift */; };
+		A00000000000000000000011 /* LedgerEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000021 /* LedgerEntry.swift */; };
+		A00000000000000000000012 /* LedgerStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000022 /* LedgerStore.swift */; };
+		A00000000000000000000013 /* LedgerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000023 /* LedgerView.swift */; };
+		A00000000000000000000014 /* EntryEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000024 /* EntryEditor.swift */; };
+		A00000000000000000000015 /* LedgerSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000026 /* LedgerSummary.swift */; };
+		A00000000000000000000016 /* PaymentRecognition.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000027 /* PaymentRecognition.swift */; };
+		A00000000000000000000017 /* RecognizePaymentIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000028 /* RecognizePaymentIntent.swift */; };
+		A00000000000000000000018 /* PaymentModelSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000029 /* PaymentModelSettings.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A00000000000000000000020 /* QingjiApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QingjiApp.swift; sourceTree = "<group>"; };
+		A00000000000000000000021 /* LedgerEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerEntry.swift; sourceTree = "<group>"; };
+		A00000000000000000000022 /* LedgerStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerStore.swift; sourceTree = "<group>"; };
+		A00000000000000000000023 /* LedgerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerView.swift; sourceTree = "<group>"; };
+		A00000000000000000000024 /* EntryEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EntryEditor.swift; sourceTree = "<group>"; };
+		A00000000000000000000025 /* Qingji.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = Qingji.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A00000000000000000000026 /* LedgerSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerSummary.swift; sourceTree = "<group>"; };
+		A00000000000000000000027 /* PaymentRecognition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaymentRecognition.swift; sourceTree = "<group>"; };
+		A00000000000000000000028 /* RecognizePaymentIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecognizePaymentIntent.swift; sourceTree = "<group>"; };
+		A00000000000000000000029 /* PaymentModelSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaymentModelSettings.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		A00000000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				A00000000000000000000002 /* Qingji */,
+				A00000000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A00000000000000000000002 /* Qingji */ = {
+			isa = PBXGroup;
+			children = (
+				A00000000000000000000020 /* QingjiApp.swift */,
+				A00000000000000000000021 /* LedgerEntry.swift */,
+				A00000000000000000000022 /* LedgerStore.swift */,
+				A00000000000000000000023 /* LedgerView.swift */,
+				A00000000000000000000024 /* EntryEditor.swift */,
+				A00000000000000000000026 /* LedgerSummary.swift */,
+				A00000000000000000000027 /* PaymentRecognition.swift */,
+				A00000000000000000000028 /* RecognizePaymentIntent.swift */,
+				A00000000000000000000029 /* PaymentModelSettings.swift */,
+			);
+			path = Qingji;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A00000000000000000000025 /* Qingji.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A00000000000000000000004 /* Qingji */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A00000000000000000000041 /* Build configuration list for PBXNativeTarget "Qingji" */;
+			buildPhases = (
+				A00000000000000000000005 /* Sources */,
+				A00000000000000000000006 /* Frameworks */,
+				A00000000000000000000007 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = Qingji;
+			productName = Qingji;
+			productReference = A00000000000000000000025 /* Qingji.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A00000000000000000000008 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = A00000000000000000000040 /* Build configuration list for PBXProject "Qingji" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = ("zh-Hans", Base);
+			mainGroup = A00000000000000000000001;
+			productRefGroup = A00000000000000000000003 /* Products */;
+			projectDirPath = "";
+			targets = (
+				A00000000000000000000004 /* Qingji */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A00000000000000000000005 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A00000000000000000000010 /* QingjiApp.swift in Sources */,
+				A00000000000000000000011 /* LedgerEntry.swift in Sources */,
+				A00000000000000000000012 /* LedgerStore.swift in Sources */,
+				A00000000000000000000013 /* LedgerView.swift in Sources */,
+				A00000000000000000000014 /* EntryEditor.swift in Sources */,
+				A00000000000000000000015 /* LedgerSummary.swift in Sources */,
+				A00000000000000000000016 /* PaymentRecognition.swift in Sources */,
+				A00000000000000000000017 /* RecognizePaymentIntent.swift in Sources */,
+				A00000000000000000000018 /* PaymentModelSettings.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A00000000000000000000006 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A00000000000000000000007 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		A00000000000000000000030 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		A00000000000000000000031 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		A00000000000000000000032 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 6;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "轻记";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");
+				MARKETING_VERSION = 0.1.4;
+				PRODUCT_BUNDLE_IDENTIFIER = com.qingji.app.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		A00000000000000000000033 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 6;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "轻记";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");
+				MARKETING_VERSION = 0.1.4;
+				PRODUCT_BUNDLE_IDENTIFIER = com.qingji.app.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A00000000000000000000040 /* Build configuration list for PBXProject "Qingji" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A00000000000000000000030 /* Debug */,
+				A00000000000000000000031 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A00000000000000000000041 /* Build configuration list for PBXNativeTarget "Qingji" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A00000000000000000000032 /* Debug */,
+				A00000000000000000000033 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = A00000000000000000000008 /* Project object */;
+}

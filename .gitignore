@@ -2,6 +2,7 @@
 .gradle/
 .idea/
 local.properties
+/.config
 build/
 captures/
 .externalNativeBuild/
