@@ -297,6 +297,14 @@ class BubbleService : Service() {
                         fail("这一帧没抓到画面，再点一次球试试。", needsCapture = false)
                         return@launch
                     }
+                    ScreenCapture.Shot.Blank -> {
+                        fail(
+                            "截到的是一片空白。系统授权时如果选了「共享一个应用」，切到别的应用就截不到了；" +
+                                "重新授权并选「共享整个屏幕」。",
+                            needsCapture = true
+                        )
+                        return@launch
+                    }
                 }
 
                 mainHandler.post { showCard(CardState.Loading) }

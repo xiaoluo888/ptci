@@ -57,6 +57,11 @@ object ScreenCapture {
         /** 授权时是竖屏、现在是横屏（或反过来），这一帧取不到 */
         object SizeChanged : Shot()
         object Empty : Shot()
+        /**
+         * 整张图是同一个颜色。Android 14 起系统授权框默认是「共享一个应用」，
+         * 用户只选了一个 App 时，切到别的界面就只剩空帧。
+         */
+        object Blank : Shot()
     }
 
     /**
@@ -155,11 +160,13 @@ object ScreenCapture {
         }
         val img = image ?: return@withContext Shot.Empty
 
+        var blank = false
         val jpeg = try {
             val bmp = toBitmap(img)
             if (bmp == null) {
                 null
             } else {
+                blank = isBlank(bmp)
                 val scaled = scaleDown(bmp)
                 if (scaled !== bmp) bmp.recycle()
                 compress(scaled).also { scaled.recycle() }
@@ -172,7 +179,11 @@ object ScreenCapture {
             } catch (_: Throwable) {
             }
         }
-        if (jpeg == null) Shot.Empty else Shot.Ok(jpeg)
+        when {
+            blank -> Shot.Blank
+            jpeg == null -> Shot.Empty
+            else -> Shot.Ok(jpeg)
+        }
     }
 
     private fun sizeMatches(ctx: Context): Boolean {
@@ -210,6 +221,31 @@ object ScreenCapture {
         val cropped = Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
         padded.recycle()
         return cropped
+    }
+
+    /**
+     * 只认「整屏一个颜色」。采样到 24×24，全部像素与第一个像素的差值都在 ±2 以内才算空。
+     * 判据故意保守：白底支付页上总有文字和按钮，不会被误判成空。
+     */
+    private fun isBlank(bmp: Bitmap): Boolean {
+        val tiny = Bitmap.createScaledBitmap(bmp, 24, 24, false)
+        return try {
+            val pixels = IntArray(24 * 24)
+            tiny.getPixels(pixels, 0, 24, 0, 0, 24, 24)
+            val first = pixels[0]
+            val r0 = (first shr 16) and 0xFF
+            val g0 = (first shr 8) and 0xFF
+            val b0 = first and 0xFF
+            pixels.all { p ->
+                kotlin.math.abs(((p shr 16) and 0xFF) - r0) <= 2 &&
+                    kotlin.math.abs(((p shr 8) and 0xFF) - g0) <= 2 &&
+                    kotlin.math.abs((p and 0xFF) - b0) <= 2
+            }
+        } catch (_: Throwable) {
+            false
+        } finally {
+            if (tiny !== bmp) tiny.recycle()
+        }
     }
 
     private fun scaleDown(src: Bitmap): Bitmap {
