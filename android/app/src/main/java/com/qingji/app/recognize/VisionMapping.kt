@@ -24,9 +24,16 @@ object VisionMapping {
     /** 字段级校验：结构不对就整笔作废 */
     fun validate(p: ExtractedPayment): ExtractedPayment? {
         if (p.amountCents < 0 || p.amountCents > MAX_AMOUNT_CENTS) return null
+        if (p.deductCents < 0 || p.deductCents > MAX_AMOUNT_CENTS) return null
+        // 抵扣大于总额说明两个数至少有一个读错了，净额会变成负数
+        if (p.deductCents > p.amountCents) return null
+        // 只有支出和退款存在红包、优惠券这类抵扣。收入或转账带着抵扣，说明方向判断也错了
+        if (p.deductCents > 0 && p.kind != PaymentKind.Expense && p.kind != PaymentKind.Refund) return null
         if (p.category != null && p.category !in ALL_CATEGORIES) return null
         // unknown 必须是「什么都没认出来」，带着金额或分类的 unknown 自相矛盾
-        if (p.kind == PaymentKind.Unknown && (p.amountCents != 0L || p.category != null)) return null
+        if (p.kind == PaymentKind.Unknown &&
+            (p.amountCents != 0L || p.deductCents != 0L || p.category != null)
+        ) return null
         return p
     }
 
@@ -45,7 +52,8 @@ object VisionMapping {
 
     fun toRecognized(p: ExtractedPayment): Recognized? {
         val v = validate(p) ?: return null
-        val cents = v.amountCents
+        // 入账用净额：页面写的是含抵扣的总额时，账本只记实际走账的那部分
+        val cents = v.netCents
         val merchant = (v.merchant ?: "").trim().take(60)
         val at = parseTime(v.paidAt)
 

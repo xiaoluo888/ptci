@@ -144,5 +144,115 @@ class VisionMappingTest {
         val schema = VisionPrompt.schema()
         VisionPrompt.FIELDS.forEach { assertTrue("缺字段 $it", schema.contains("\"$it\"")) }
         assertTrue(schema.contains("\"additionalProperties\": false"))
+        // strict 模式要求所有属性都在 required 里
+        VisionPrompt.FIELDS.forEach { assertTrue("required 缺 $it", schema.contains("\"$it\"")) }
+    }
+
+    // ------------------------------------------------------------ 抵扣（红包、优惠券、立减）
+
+    private fun refund(amount: Long, deduct: Long = 0L, category: String? = "购物") =
+        ExtractedPayment(PaymentKind.Refund, amount, "淘宝店", null, category, deductCents = deduct)
+
+    @Test
+    fun `退款页只给总额时按净额入账`() {
+        // 页面写「退款金额 ¥7.50」，另列「红包 ¥0.20」，实际退回 7.30
+        val r = VisionMapping.toRecognized(refund(750, deduct = 20))!!
+        assertEquals(730L, r.amountCents)
+        assertTrue(r.income)
+        assertEquals("退款", r.category)
+    }
+
+    @Test
+    fun `支出页的优惠券同样按净额入账`() {
+        val r = VisionMapping.toRecognized(
+            ExtractedPayment(PaymentKind.Expense, 10_000, "某店", null, "购物", deductCents = 1_500)
+        )!!
+        assertEquals(8_500L, r.amountCents)
+    }
+
+    @Test
+    fun `页面给的是净额时抵扣为 0，不许重复扣减`() {
+        val r = VisionMapping.toRecognized(refund(730, deduct = 0))!!
+        assertEquals(730L, r.amountCents)
+    }
+
+    @Test
+    fun `抵扣大于总额不记`() {
+        assertNull(VisionMapping.toRecognized(refund(750, deduct = 800)))
+    }
+
+    @Test
+    fun `抵扣等于总额不记`() {
+        // 净额为 0，等于没认出来
+        assertNull(VisionMapping.toRecognized(refund(750, deduct = 750)))
+    }
+
+    @Test
+    fun `抵扣为负不记`() {
+        assertNull(VisionMapping.toRecognized(refund(750, deduct = -1)))
+    }
+
+    @Test
+    fun `抵扣超过上限不记`() {
+        assertNull(
+            VisionMapping.toRecognized(
+                refund(VisionMapping.MAX_AMOUNT_CENTS + 1, deduct = 1)
+            )
+        )
+    }
+
+    @Test
+    fun `收入带抵扣不记`() {
+        // 红包、优惠只可能出现在支出和退款上，收入带着抵扣说明方向也认错了
+        assertNull(
+            VisionMapping.toRecognized(
+                ExtractedPayment(PaymentKind.Income, 128_000, "某某公司", null, "工资", deductCents = 2_000)
+            )
+        )
+    }
+
+    @Test
+    fun `转账带抵扣不记`() {
+        assertNull(
+            VisionMapping.toRecognized(
+                ExtractedPayment(PaymentKind.IncomingTransfer, 20_000, null, null, null, deductCents = 100)
+            )
+        )
+    }
+
+    @Test
+    fun `unknown 带抵扣不记`() {
+        assertNull(
+            VisionMapping.toRecognized(
+                ExtractedPayment(PaymentKind.Unknown, 0, null, null, null, deductCents = 100)
+            )
+        )
+    }
+
+    @Test
+    fun `净额由总额减抵扣得到`() {
+        assertEquals(730L, ExtractedPayment(PaymentKind.Refund, 750, null, null, null, 20).netCents)
+        assertEquals(750L, ExtractedPayment(PaymentKind.Refund, 750, null, null, null).netCents)
+    }
+
+    @Test
+    fun `提示词交代了抵扣怎么填`() {
+        val text = VisionPrompt.instructions()
+        assertTrue("没交代 deduct_cents", text.contains("deduct_cents"))
+        assertTrue("缺红包例子", text.contains("退款金额 ¥7.50"))
+        assertTrue("缺实付例子", text.contains("实付款 ¥7.30"))
+        // 转出判定：这两句是 iOS 那次修复补的，缺了会把转账给朋友记成收入
+        assertTrue("缺「等待对方接收」", text.contains("等待对方接收"))
+        assertTrue("缺「只看到转账不能算」", text.contains("不能算"))
+    }
+
+    @Test
+    fun `字段齐全或只缺抵扣都收，其余一律不收`() {
+        assertTrue(VisionPrompt.acceptsFields(VisionPrompt.FIELDS))
+        assertTrue(VisionPrompt.acceptsFields(VisionPrompt.FIELDS - "deduct_cents"))
+        // 少了别的字段
+        assertTrue(!VisionPrompt.acceptsFields(VisionPrompt.FIELDS - "amount_cents"))
+        // 模型自创字段
+        assertTrue(!VisionPrompt.acceptsFields(VisionPrompt.FIELDS + "discount"))
     }
 }
