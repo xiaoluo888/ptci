@@ -29,8 +29,17 @@ object VisionClient {
             val conn = request(model, key)
             post(conn, body)
             val raw = if (model.streaming) readStream(conn, model) else readOnce(conn, model)
-            val payment = decodeArguments(raw)
-            VisionMapping.toRecognized(payment) ?: throw VisionException.InvalidResponse
+            val payment = try {
+                decodeArguments(raw)
+            } catch (e: VisionException) {
+                // 只有判失败时才打原文：正常识别不把商户名写进日志
+                Trace.d("vision raw rejected: $raw")
+                throw e
+            }
+            VisionMapping.toRecognized(payment) ?: run {
+                Trace.d("vision mapping rejected: $payment")
+                throw VisionException.InvalidResponse
+            }
         }
 
     // ------------------------------------------------------------ 请求
@@ -179,7 +188,11 @@ object VisionClient {
         return args.toString().takeIf { it.isNotEmpty() } ?: throw VisionException.InvalidResponse
     }
 
-    /** arguments 是一段 JSON 字符串，字段必须与 schema 完全一致，多一个少一个都不收 */
+    /**
+     * arguments 是一段 JSON 字符串，字段必须与 schema 一致，多一个都不收。
+     * 例外：[VisionPrompt.OPTIONAL] 里的字段可以缺省，缺省按 0 处理——部分服务商在
+     * strict 模式下仍会省掉值为 0 的键，为此把整笔判失败不值当。
+     */
     private fun decodeArguments(raw: String): ExtractedPayment {
         val obj = try {
             JSONObject(raw)
@@ -187,23 +200,30 @@ object VisionClient {
             throw VisionException.InvalidResponse
         }
         val keys = obj.keys().asSequence().toSet()
-        if (keys != VisionPrompt.FIELDS) throw VisionException.InvalidResponse
+        if (!VisionPrompt.acceptsFields(keys)) throw VisionException.InvalidResponse
 
         val kind = PaymentKind.of(obj.optString("kind")) ?: throw VisionException.InvalidResponse
-        val amount = obj.opt("amount_cents")
-        val cents = when (amount) {
-            is Int -> amount.toLong()
-            is Long -> amount
-            is Number -> amount.toLong()
-            else -> throw VisionException.InvalidResponse
+
+        fun centsOf(key: String, missing: Long?): Long {
+            if (obj.isNull(key)) {
+                return missing ?: throw VisionException.InvalidResponse
+            }
+            return when (val n = obj.opt(key)) {
+                is Int -> n.toLong()
+                is Long -> n
+                is Number -> n.toLong()
+                else -> throw VisionException.InvalidResponse
+            }
         }
+
         fun str(key: String): String? = if (obj.isNull(key)) null else obj.optString(key).ifEmpty { null }
         return ExtractedPayment(
             kind = kind,
-            amountCents = cents,
+            amountCents = centsOf("amount_cents", missing = null),
             merchant = str("merchant"),
             paidAt = str("paid_at"),
-            category = str("category")
+            category = str("category"),
+            deductCents = centsOf("deduct_cents", missing = 0L)
         )
     }
 

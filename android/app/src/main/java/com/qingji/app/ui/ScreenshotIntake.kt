@@ -25,6 +25,9 @@ sealed interface IntakeResult {
     data class Notice(val message: String) : IntakeResult
 }
 
+/** 发给模型的长边上限，与 [com.qingji.app.service.ScreenCapture] 保持一致 */
+private const val MAX_EDGE = 1600
+
 suspend fun intakeScreenshot(ctx: Context, uri: Uri): IntakeResult = withContext(Dispatchers.IO) {
     val model = App.prefs.visionModel
     val key = App.prefs.apiKey(model.provider)
@@ -71,19 +74,38 @@ private fun shrink(raw: ByteArray): ByteArray? {
     BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
+    // 先用 2 的幂粗降采样把内存压下来，但要留出到 1600 的余量：
+    // 直接 while (edge / sample > 1600) 会把 2712 的长边砍成 1356，
+    // 页面上的金额、时间这些小字跟着糊掉，模型就开始漏字段。
     val edge = maxOf(bounds.outWidth, bounds.outHeight)
     var sample = 1
-    while (edge / sample > 1600) sample *= 2
+    while (edge / (sample * 2) >= MAX_EDGE) sample *= 2
 
-    val bmp = try {
+    val src = try {
         BitmapFactory.decodeByteArray(raw, 0, raw.size, BitmapFactory.Options().apply { inSampleSize = sample })
     } catch (_: Throwable) {
         null
     } ?: return null
 
+    // 再按精确比例缩到长边 1600，跟悬浮球那条路的 ScreenCapture.finish 同一个口径
+    val scaled = if (maxOf(src.width, src.height) > MAX_EDGE) {
+        val ratio = MAX_EDGE.toFloat() / maxOf(src.width, src.height)
+        Bitmap.createScaledBitmap(src, (src.width * ratio).toInt(), (src.height * ratio).toInt(), true)
+            .also { if (it !== src) src.recycle() }
+    } else {
+        src
+    }
+
     return try {
-        ByteArrayOutputStream(256 * 1024).also { bmp.compress(Bitmap.CompressFormat.JPEG, 82, it) }.toByteArray()
+        val out = ByteArrayOutputStream(256 * 1024)
+        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        // 尺寸太小基本是缩略图，模型看不出东西；留一行日志便于排查「识别成 unknown」
+        com.qingji.app.util.Trace.d(
+            "intake raw=${raw.size} src=${bounds.outWidth}x${bounds.outHeight} " +
+                "sample=$sample out=${out.size()} jpeg=${scaled.width}x${scaled.height}"
+        )
+        out.toByteArray()
     } finally {
-        bmp.recycle()
+        scaled.recycle()
     }
 }

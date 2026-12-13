@@ -20,14 +20,21 @@ enum class PaymentKind(val raw: String) {
 /**
  * 模型返回的原始字段，不做任何业务解释。
  * 校验与归类在 [VisionMapping] 里做，方便单测覆盖。
+ *
+ * [deductCents] 是页面上没实际走账的抵扣（红包、优惠券、立减）。模型只负责把页面上的
+ * 两个数字照抄下来，减法由客户端做，避免让它判断「这个数是不是已经扣过了」。
  */
 data class ExtractedPayment(
     val kind: PaymentKind,
     val amountCents: Long,
     val merchant: String?,
     val paidAt: String?,
-    val category: String?
-)
+    val category: String?,
+    val deductCents: Long = 0L
+) {
+    /** 真正进出的钱。可能为负（校验层会拦），调用方不要直接信 */
+    val netCents: Long get() = amountCents - deductCents
+}
 
 /**
  * 过完校验、可以落到账本上的一笔。
