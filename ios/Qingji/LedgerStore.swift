@@ -41,37 +41,56 @@ final class LedgerStore: ObservableObject {
         try persist(entries.filter { $0.id != id })
     }
 
-    func saveRecognizedPayment(cents: Int64, merchant: String, paidAt: Date?, direction: EntryDirection,
-                               category: String, fingerprint: String, hasReceiptIdentity: Bool, allowDuplicate: Bool = false,
-                               now: Date = Date()) throws -> PaymentSaveResult {
-        let prefix = hasReceiptIdentity ? "receipt:" : "screenshot:"
-        let key = prefix + fingerprint
-        let date = paidAt ?? now
-        if !allowDuplicate {
-            if let previous = entries.first(where: { $0.direction == direction && $0.paymentFingerprint == key }) {
-                return .duplicate(previous)
-            }
-            // 缺少支付时间时，重复截屏的状态栏仍会变化。对近期、同商户、同金额的记录只给提示。
-            if !merchant.isEmpty, let previous = entries.first(where: {
-                guard let previousKey = $0.paymentFingerprint else { return false }
-                return $0.direction == direction && $0.amountInCents == cents && $0.note == merchant
-                    && ($0.category == "退款") == (category == "退款")
-                    && (!hasReceiptIdentity || previousKey.hasPrefix("screenshot:"))
-                    && abs($0.date.timeIntervalSince(date)) <= 90
-            }) {
-                return .duplicate(previous)
-            }
+    /// 后台快捷指令是另一个进程，它写盘之后本进程的 entries 还是旧的。
+    /// 回到前台、或按 id 找不到记录时都要重读一次，否则「查看这笔」会静默失败。
+    func reloadFromDisk() {
+        guard !loadFailed else { return }
+        do {
+            let data = try Data(contentsOf: fileURL)
+            entries = try JSONDecoder().decode([LedgerEntry].self, from: data)
+                .sorted { $0.date > $1.date }
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            entries = []
+        } catch {
+            // 读不出来就保留内存里的账本，不要把界面清空。
+        }
+    }
+
+    /// 相册核对页和快捷指令都走这里，查重只有这一套口径。
+    func saveRecognized(_ payment: RecognizedPayment, allowDuplicate: Bool = false, now: Date = Date()) throws -> PaymentSaveResult {
+        let date = payment.paidAt ?? now
+        if !allowDuplicate, let previous = duplicate(of: payment, at: date) {
+            return .duplicate(previous)
         }
         let entry = LedgerEntry(
-            amountInCents: cents,
-            direction: direction,
-            category: direction.normalizedCategory(category),
-            note: merchant,
+            amountInCents: payment.cents,
+            direction: payment.direction,
+            category: payment.direction.normalizedCategory(payment.category),
+            note: payment.merchant,
             date: date,
-            paymentFingerprint: key
+            paymentFingerprint: payment.identity.key
         )
         try save(entry)
         return .saved(entry)
+    }
+
+    private func duplicate(of payment: RecognizedPayment, at date: Date) -> LedgerEntry? {
+        let identity = payment.identity
+        if identity.timeKey != nil,
+           let exact = entries.first(where: { $0.paymentFingerprint == identity.key }) {
+            return exact
+        }
+        // 没有确切交易时间（页面没写、模型没认出来）时退化成 30 分钟窗口；
+        // 认过的记录才参与比对，手工记的账不背这个锅。
+        guard !identity.merchant.isEmpty else { return nil }
+        return entries.first { entry in
+            guard let fingerprint = entry.paymentFingerprint, !fingerprint.isEmpty,
+                  entry.direction == payment.direction,
+                  entry.amountInCents == payment.cents,
+                  (entry.displayCategory == "退款") == (payment.category == "退款") else { return false }
+            return PaymentIdentity.normalize(entry.note) == identity.merchant
+                && abs(entry.date.timeIntervalSince(date)) <= 30 * 60
+        }
     }
 
     private func persist(_ entries: [LedgerEntry]) throws {

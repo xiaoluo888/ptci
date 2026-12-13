@@ -70,6 +70,58 @@ struct LedgerEntry: Codable, Identifiable {
     var displayCategory: String { direction.normalizedCategory(category) }
 }
 
+/// 一笔识别出来的交易。
+struct RecognizedPayment {
+    let cents: Int64
+    let direction: EntryDirection
+    let category: String
+    let merchant: String
+    let paidAt: Date?
+
+    var identity: PaymentIdentity {
+        PaymentIdentity(direction: direction, cents: cents, merchant: merchant, paidAt: paidAt)
+    }
+}
+
+/// 查重的唯一口径：方向 + 金额 + 归一后的商户 + 截图上的交易时间（见 agents.md）。
+/// 不要用「记录时刻」冒充交易时间——同一笔被识别两次，算出来的身份必须一样。
+struct PaymentIdentity: Equatable {
+    let direction: EntryDirection
+    let cents: Int64
+    let merchant: String
+    let timeKey: String?
+
+    init(direction: EntryDirection, cents: Int64, merchant: String, paidAt: Date?) {
+        self.direction = direction
+        self.cents = cents
+        self.merchant = Self.normalize(merchant)
+        self.timeKey = paidAt.map(Self.timeKey(for:))
+    }
+
+    var key: String {
+        "\(direction.rawValue)|\(cents)|\(merchant)|\(timeKey ?? "-")"
+    }
+
+    /// 商户归一：去掉空白与标点、「麦当劳（万象城店）」和「麦当劳 万象城店」要算同一家。
+    static func normalize(_ merchant: String) -> String {
+        var kept = String.UnicodeScalarView()
+        for scalar in merchant.unicodeScalars
+        where !CharacterSet.whitespacesAndNewlines.contains(scalar) && !punctuation.contains(scalar) {
+            kept.append(scalar)
+        }
+        return String(String(kept).lowercased().prefix(24))
+    }
+
+    /// 分钟级时间键：识别出的秒数会有抖动，不同模型给出的秒也未必一致。
+    static func timeKey(for date: Date) -> String {
+        let parts = LedgerDates.calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        return String(format: "%04d%02d%02d%02d%02d",
+                      parts.year ?? 0, parts.month ?? 0, parts.day ?? 0, parts.hour ?? 0, parts.minute ?? 0)
+    }
+
+    private static let punctuation = CharacterSet(charactersIn: "·.,，。;；:：!！?？、()（）[]【】{}<>《》\"'“”‘’-—_/\\|+&@#*~")
+}
+
 struct LedgerTotals {
     private(set) var income: Int64 = 0
     private(set) var expense: Int64 = 0
