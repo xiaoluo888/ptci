@@ -2,6 +2,7 @@
 .gradle/
 .idea/
 local.properties
+/.config
 build/
 captures/
 .externalNativeBuild/
@@ -15,6 +16,7 @@ captures/
 
 # 本地工作区数据
 .workbuddy-ai/
+.workbuddy/
 dist/
 
 # iOS / Xcode
@@ -24,6 +26,3 @@ ios/**/*.xcuserstate
 ios/**/.build/
 ios/Pods/
 *.xccheckout
-
-# 本地 API Key（切勿提交）
-.config
