@@ -29,8 +29,17 @@ object VisionClient {
             val conn = request(model, key)
             post(conn, body)
             val raw = if (model.streaming) readStream(conn, model) else readOnce(conn, model)
-            val payment = decodeArguments(raw)
-            VisionMapping.toRecognized(payment) ?: throw VisionException.InvalidResponse
+            val payment = try {
+                decodeArguments(raw)
+            } catch (e: VisionException) {
+                // 只有判失败时才打原文：正常识别不把商户名写进日志
+                Trace.d("vision raw rejected: $raw")
+                throw e
+            }
+            VisionMapping.toRecognized(payment) ?: run {
+                Trace.d("vision mapping rejected: $payment")
+                throw VisionException.InvalidResponse
+            }
         }
 
     // ------------------------------------------------------------ 请求
