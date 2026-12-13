@@ -2,6 +2,7 @@ import PhotosUI
 import SwiftUI
 
 struct LedgerView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var ledger: LedgerStore
     @ObservedObject private var paymentInbox = PaymentInbox.shared
     @State private var month = LedgerDates.startOfMonth(Date())
@@ -135,10 +136,16 @@ struct LedgerView: View {
                 showPayment(draft)
             }
             .onChange(of: paymentInbox.entryToOpen, initial: true) { _, _ in
-                showRequestedEntry()
+                openPendingEntry()
+            }
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                guard phase == .active else { return }
+                // 快捷指令在后台写盘，回到前台先重读，才能看到并打开刚记的那笔。
+                ledger.reloadFromDisk()
+                openPendingEntry()
             }
             .sheet(item: $activeSheet, onDismiss: {
-                showRequestedEntry()
+                openPendingEntry()
                 showPayment(paymentInbox.pending)
             }) { sheet in
                 switch sheet {
@@ -159,10 +166,16 @@ struct LedgerView: View {
         }
     }
 
-    private func showRequestedEntry() {
-        guard activeSheet == nil, let id = paymentInbox.entryToOpen else { return }
-        paymentInbox.entryToOpen = nil
-        guard let entry = ledger.entries.first(where: { $0.id == id }) else { return }
+    private func openPendingEntry() {
+        guard activeSheet == nil, let id = paymentInbox.pendingEntryID else { return }
+        var entry = ledger.entries.first { $0.id == id }
+        if entry == nil {
+            // 记录是后台进程写的，本进程还没读到。
+            ledger.reloadFromDisk()
+            entry = ledger.entries.first { $0.id == id }
+        }
+        guard let entry else { return }
+        paymentInbox.clearPendingEntry(id)
         searchFocused = false
         showSavedMonth(entry.date)
         activeSheet = .editor(entry)

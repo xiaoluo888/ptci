@@ -1,6 +1,5 @@
 import AppIntents
 import Combine
-import CryptoKit
 import Foundation
 import SwiftUI
 
@@ -9,6 +8,27 @@ final class PaymentInbox: ObservableObject {
     static let shared = PaymentInbox()
     @Published var pending: PaymentDraft?
     @Published var entryToOpen: UUID?
+
+    /// 快捷指令可能跑在后台进程里，内存里的 entryToOpen 递不到前台。
+    /// 所以再落一份到 UserDefaults，启动/回前台时按 id 去查。
+    private static let storedKey = "pendingEntryToOpen"
+
+    var pendingEntryID: UUID? {
+        if let entryToOpen { return entryToOpen }
+        return UserDefaults.standard.string(forKey: Self.storedKey).flatMap(UUID.init(uuidString:))
+    }
+
+    func requestOpen(_ id: UUID) {
+        entryToOpen = id
+        UserDefaults.standard.set(id.uuidString, forKey: Self.storedKey)
+    }
+
+    func clearPendingEntry(_ id: UUID) {
+        if entryToOpen == id { entryToOpen = nil }
+        if UserDefaults.standard.string(forKey: Self.storedKey) == id.uuidString {
+            UserDefaults.standard.removeObject(forKey: Self.storedKey)
+        }
+    }
 }
 
 @available(iOS 18.0, *)
@@ -43,29 +63,13 @@ struct RecognizePaymentIntent: ProgressReportingIntent {
             throw PaymentShortcutError.amountNotRecognized
         }
         progress.completedUnitCount = 2
-        let receiptIdentity = draft.paidAt.flatMap { date in
-            draft.merchant.isEmpty ? nil : "\(Int64(date.timeIntervalSince1970))|\(cents)|\(draft.merchant)"
-        }
-        let receiptBytes = receiptIdentity.map { Data($0.utf8) } ?? data
-        // 保留旧版支出指纹，同时让同笔金额的付款、收款和退款各自去重。
-        let fingerprintBytes = draft.kind == .expense ? receiptBytes : Data("\(draft.kind.fingerprintNamespace)|".utf8) + receiptBytes
-        let fingerprint = SHA256.hash(data: fingerprintBytes)
-            .map { String(format: "%02x", $0) }.joined()
         let now = Date()
+        let payment = RecognizedPayment(cents: cents, direction: direction, category: draft.category,
+                                        merchant: draft.merchant, paidAt: draft.paidAt)
         let save: (Bool) async throws -> PaymentSaveResult = { allowDuplicate in
             try Task.checkCancellation()
             do {
-                return try await LedgerStore.shared.saveRecognizedPayment(
-                    cents: cents,
-                    merchant: draft.merchant,
-                    paidAt: draft.paidAt,
-                    direction: direction,
-                    category: draft.category,
-                    fingerprint: fingerprint,
-                    hasReceiptIdentity: receiptIdentity != nil,
-                    allowDuplicate: allowDuplicate,
-                    now: now
-                )
+                return try await LedgerStore.shared.saveRecognized(payment, allowDuplicate: allowDuplicate, now: now)
             } catch {
                 throw PaymentShortcutError.saveFailed
             }
@@ -74,12 +78,14 @@ struct RecognizePaymentIntent: ProgressReportingIntent {
 
         let entry: LedgerEntry
         if case .duplicate(let previous) = result {
-            guard try await showCard(
+            let confirmed = (try? await showCard(
                 PaymentShortcutCard(entry: previous, duplicate: true),
                 dialog: "这笔交易可能已记过。要再记一笔吗？",
-                primary: "仍要记一笔",
+                primary: "仍然记一笔",
                 secondary: "跳过"
-            ) else {
+            )) ?? false
+            guard confirmed else {
+                // 用户没表态或按了「跳过」，按不记录处理。
                 return .result(value: "已跳过重复记录", dialog: "已跳过重复记录")
             }
             entry = try await save(true).entry
@@ -90,9 +96,8 @@ struct RecognizePaymentIntent: ProgressReportingIntent {
         let directionLabel = entry.displayCategory == "退款" ? "退款" : entry.direction.rawValue
         let message = "已记\(directionLabel) \(Money.format(entry.amountInCents)) · \(entry.displayCategory)"
         let card = PaymentShortcutCard(entry: entry, duplicate: false)
-        let viewedCard: Bool?
         if #available(iOS 18.2, *) {
-            viewedCard = try? await showCard(card, dialog: "已记账", primary: "查看这笔", secondary: "知道了")
+            let viewedCard = try? await showCard(card, dialog: "已记账", primary: "查看这笔", secondary: "知道了")
             if viewedCard == true {
                 var opened = IntentResultContainer.result(
                     value: message, opensIntent: OpenRecordedPaymentIntent(id: entry.id), dialog: "\(message)", view: EmptyView()
@@ -100,12 +105,12 @@ struct RecognizePaymentIntent: ProgressReportingIntent {
                 opened.dialog = nil
                 return opened
             }
+            if viewedCard == nil {
+                // 系统没展示交互卡片（辅助触控等），把结果交给快捷指令展示。
+                return .result(value: message, dialog: "\(message)", view: card)
+            }
         } else {
-            viewedCard = try? await showCard(card, dialog: "已记账", primary: "知道了", secondary: "关闭")
-        }
-        // 辅助触控可能无法展示交互卡片，此时把结果交给快捷指令展示。
-        if viewedCard == nil {
-            return .result(value: message, dialog: "\(message)", view: card)
+            _ = try? await showCard(card, dialog: "已记账", primary: "知道了", secondary: "关闭")
         }
         var completed = IntentResultContainer.result(
             value: message, dialog: "\(message)", view: EmptyView()
@@ -157,7 +162,7 @@ struct OpenRecordedPaymentIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        PaymentInbox.shared.entryToOpen = UUID(uuidString: entryID)
+        PaymentInbox.shared.requestOpen(UUID(uuidString: entryID) ?? UUID())
         return .result()
     }
 }
