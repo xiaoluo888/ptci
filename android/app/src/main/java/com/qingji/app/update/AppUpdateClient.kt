@@ -55,7 +55,11 @@ internal object AppUpdateClient {
         newest
     }
 
-    suspend fun download(context: Context, release: GitHubRelease): File = withContext(Dispatchers.IO) {
+    suspend fun download(
+        context: Context,
+        release: GitHubRelease,
+        onProgress: (percent: Int) -> Unit
+    ): File = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "updates")
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("无法创建更新目录。")
         val pending = File.createTempFile("update-", ".apk", dir)
@@ -63,6 +67,7 @@ internal object AppUpdateClient {
             val hash = MessageDigest.getInstance("SHA-256")
             fetch(release.downloadUrl, "application/octet-stream") { stream ->
                 var total = 0L
+                var reportedPercent = 0
                 pending.outputStream().buffered().use { output ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                     while (true) {
@@ -73,10 +78,17 @@ internal object AppUpdateClient {
                         if (total > release.size) throw IOException("更新包大小与发布信息不一致。")
                         output.write(buffer, 0, count)
                         hash.update(buffer, 0, count)
+                        val percent = (total * 100 / release.size).toInt()
+                        if (percent > reportedPercent && percent < 100) {
+                            reportedPercent = percent
+                            onProgress(percent)
+                        }
                     }
                 }
                 if (total != release.size) throw IOException("更新包没有下载完整，请重试。")
             }
+            ensureActive()
+            onProgress(100)
             val actualHash = hash.digest().joinToString("") { "%02x".format(it) }
             if (release.sha256 != null && !actualHash.equals(release.sha256, ignoreCase = true)) {
                 throw IOException("更新包校验失败，请重新下载。")
