@@ -38,17 +38,27 @@ enum PaymentModel: String, CaseIterable {
     case deepSeekV41Flash1017 = "deepseek-v4.1-flash-1017"
     case deepSeekV41Flash = "deepseek-v4.1-flash"
     case qwen435BA3B = "qwen4-35b-a3b"
+    /// 中转站转发的是同一个 1017，model 字段与百炼重名，所以标识另起一个。
+    case relayDeepSeek1017 = "relay/deepseek-v4.1-flash-1017"
 
     enum Provider: String, CaseIterable {
         case deepSeek = "deepseek"
         case bailian
+        case relay
 
-        var title: String { self == .deepSeek ? "DeepSeek" : "阿里云百炼" }
+        var title: String {
+            switch self {
+            case .deepSeek: "DeepSeek"
+            case .bailian: "阿里云百炼"
+            case .relay: "中转站"
+            }
+        }
 
         var endpoint: URL {
             switch self {
             case .deepSeek: URL(string: "https://api.deepseek.com/beta/chat/completions")!
             case .bailian: URL(string: "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions")!
+            case .relay: URL(string: "https://www.codeok.cc/v1/chat/completions")!
             }
         }
     }
@@ -65,8 +75,24 @@ enum PaymentModel: String, CaseIterable {
         UserDefaults.standard.set(rawValue, forKey: Self.selectionKey)
     }
 
-    var provider: Provider { self == .deepSeekFlash ? .deepSeek : .bailian }
+    /// 请求体里的 model 字段。和 `rawValue` 分开：同一个模型 id 可能挂在两个渠道下
+    /// （百炼和中转站都叫 deepseek-v4.1-flash，实测带 -1017 后缀会被判 404）。
+    var modelID: String {
+        self == .relayDeepSeek1017 ? "deepseek-v4.1-flash" : rawValue
+    }
+
+    var provider: Provider {
+        switch self {
+        case .deepSeekFlash: .deepSeek
+        case .relayDeepSeek1017: .relay
+        default: .bailian
+        }
+    }
+
     var requiresThinking: Bool { self == .glm54 }
+
+    /// 服务商是否只在流式下返回完整结果。DeepSeek 官方非流式即可。
+    var streaming: Bool { provider != .deepSeek }
 }
 
 enum PaymentRecognition {
@@ -106,7 +132,7 @@ enum PaymentRecognition {
         try Task.checkCancellation()
         let request = try makeRequest(model: model, image: image, key: key)
         do {
-            if model.provider == .bailian {
+            if model.streaming {
                 let (bytes, response) = try await URLSession.ephemeralForPayments.bytes(for: request)
                 try validate(response, for: model)
                 var reply = StreamReply(allowsThinking: model.requiresThinking)
@@ -139,7 +165,7 @@ enum PaymentRecognition {
             "parameters": ExtractedPayment.schema
         ]
         var body: [String: Any] = [
-            "model": model.rawValue,
+            "model": model.modelID,
             "max_tokens": model.requiresThinking ? 2048 : 384,
             "messages": [
                 ["role": "system", "content": instructions],
@@ -154,6 +180,11 @@ enum PaymentRecognition {
             body["thinking"] = ["type": "disabled"]
         case .bailian:
             body["enable_thinking"] = model.requiresThinking
+            body["stream"] = true
+        case .relay:
+            // 中转站转发 DeepSeek，字段口径与官方一致；实测支持 SSE 增量 tool_calls。
+            body["temperature"] = 0
+            body["thinking"] = ["type": "disabled"]
             body["stream"] = true
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)

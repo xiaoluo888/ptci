@@ -111,7 +111,7 @@ struct EntryEditor: View {
         guard let cents = Money.parse(amount) else { return }
         if let paymentDraft {
             do {
-                let result = try ledger.saveRecognized(recognized(cents: cents, draft: paymentDraft))
+                let result = try ledger.saveRecognized(recognized(cents: cents, draft: paymentDraft), date: date)
                 if case .duplicate(let previous) = result {
                     duplicateOf = previous
                     return
@@ -141,7 +141,8 @@ struct EntryEditor: View {
         }
     }
 
-    /// 时间用截图上的交易时间，不用记录时刻：同一笔被识别两次，身份才会一样。
+    /// 查重身份用截图上的交易时间，不用记录时刻：同一笔被识别两次，身份才会一样。
+    /// 入账日期另由 `date` 传入——用户可能在核对页把日期改掉，改了就按改后的记。
     private func recognized(cents: Int64, draft: PaymentDraft) -> RecognizedPayment {
         RecognizedPayment(
             cents: cents,
@@ -161,7 +162,7 @@ struct EntryEditor: View {
     private func recordDuplicate() {
         guard let cents = Money.parse(amount), let paymentDraft else { return }
         do {
-            _ = try ledger.saveRecognized(recognized(cents: cents, draft: paymentDraft), allowDuplicate: true)
+            _ = try ledger.saveRecognized(recognized(cents: cents, draft: paymentDraft), date: date, allowDuplicate: true)
             duplicateSaved = true
             closeAfterDuplicate = true
             duplicateOf = nil

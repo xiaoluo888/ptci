@@ -32,10 +32,20 @@ struct PaymentRecognitionTests {
         precondition(PaymentModel.bailianModels.map(\.rawValue) == [
             "qwen4-max", "glm-5.4", "kimi-k3.1-pro", "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash", "qwen4-35b-a3b"
         ])
+        // 中转站转发同一个 1017，标识和请求体里的 model 分开，别撞到百炼那条。
+        precondition(PaymentModel.allCases.count == 8)
+        precondition(PaymentModel.relayDeepSeek1017.modelID == "deepseek-v4.1-flash")
+        precondition(PaymentModel.relayDeepSeek1017.rawValue != PaymentModel.deepSeekV41Flash.rawValue)
+        precondition(PaymentModel(rawValue: PaymentModel.relayDeepSeek1017.rawValue) == .relayDeepSeek1017)
+        precondition(PaymentModel.relayDeepSeek1017.provider == .relay
+                     && PaymentModel.relayDeepSeek1017.provider.title == "中转站")
+        precondition(PaymentModel.relayDeepSeek1017.streaming && !PaymentModel.deepSeekFlash.streaming)
         let deepSeekKeychain = PaymentAPIKey.item(for: .deepSeek)
         let bailianKeychain = PaymentAPIKey.item(for: .bailian)
+        let relayKeychain = PaymentAPIKey.item(for: .relay)
         precondition(deepSeekKeychain.values.contains { ($0 as? String) == "com.qingji.app.ios.deepseek" })
         precondition(bailianKeychain.values.contains { ($0 as? String) == "com.qingji.app.ios.bailian" })
+        precondition(relayKeychain.values.contains { ($0 as? String) == "com.qingji.app.ios.relay" })
 
         for model in PaymentModel.allCases {
             let request = try PaymentRecognition.makeRequest(model: model, image: Data([0x01]), key: "sk-test")
@@ -69,13 +79,21 @@ struct PaymentRecognitionTests {
             precondition(properties["deduct_cents"]?["minimum"] as? Int == 0)
             let input = messages[1]["content"] as! [[String: Any]]
             precondition(input.contains { $0["type"] as? String == "image_url" })
-            precondition(body["model"] as? String == model.rawValue && body["response_format"] == nil)
-            if model.provider == .bailian {
+            precondition(body["model"] as? String == model.modelID && body["response_format"] == nil)
+            switch model.provider {
+            case .bailian:
                 precondition(request.url?.host == "dashscope.aliyuncs.com")
                 precondition(body["enable_thinking"] as? Bool == model.requiresThinking && body["stream"] as? Bool == true)
                 precondition(body["thinking"] == nil && body["temperature"] == nil)
-            } else {
+            case .deepSeek:
                 precondition(request.url?.host == "api.deepseek.com" && request.url?.path == "/beta/chat/completions")
+                precondition((body["thinking"] as? [String: String])?["type"] == "disabled")
+                precondition(body["enable_thinking"] == nil && body["stream"] == nil)
+            case .relay:
+                precondition(request.url?.host == "www.codeok.cc" && request.url?.path == "/v1/chat/completions")
+                precondition(body["model"] as? String == "deepseek-v4.1-flash")
+                precondition(body["stream"] as? Bool == true)
+                precondition(body["temperature"] as? Int == 0)
                 precondition((body["thinking"] as? [String: String])?["type"] == "disabled")
                 precondition(body["enable_thinking"] == nil)
             }
@@ -261,6 +279,61 @@ struct PaymentRecognitionTests {
         store.reloadFromDisk()
         precondition(store.entries.contains { $0.id == backgroundEntry.id })
         precondition(LedgerStore(fileURL: url).entries.count == store.entries.count)
+
+        // 核对页把日期改到三天后：入账按改后的日期，查重仍按截图上的交易时间。
+        let editPayment = RecognizedPayment(cents: 2199, direction: .expense, category: "餐饮",
+                                            merchant: "改期测试店", paidAt: recognized.paidAt)
+        let shiftedDate = recognized.paidAt!.addingTimeInterval(3 * 86_400)
+        guard case .saved(let shiftedEntry) = try store.saveRecognized(editPayment, date: shiftedDate) else {
+            preconditionFailure("改了日期反而没存进去")
+        }
+        precondition(shiftedEntry.date == shiftedDate, "入账日期没跟着用户的改动走")
+        guard case .duplicate(let stillSame) = try store.saveRecognized(
+            editPayment, date: shiftedDate.addingTimeInterval(86_400)
+        ) else {
+            preconditionFailure("改了入账日期就把同一笔认成新的了")
+        }
+        precondition(stillSame.id == shiftedEntry.id)
+
+        // 前台进程拿着旧快照写盘，不能抹掉快捷指令（另一个进程）刚记的那笔。
+        let raceURL = directory.appending(path: "race.json")
+        let foreground = LedgerStore(fileURL: raceURL)
+        let shortcut = LedgerStore(fileURL: raceURL)
+        guard case .saved = try foreground.saveRecognized(RecognizedPayment(
+            cents: 100, direction: .expense, category: "其他", merchant: "前台店", paidAt: recognized.paidAt
+        )) else { preconditionFailure("前台第一笔写入失败") }
+        guard case .saved(let shortcutEntry) = try shortcut.saveRecognized(RecognizedPayment(
+            cents: 200, direction: .expense, category: "其他", merchant: "后台店",
+            paidAt: recognized.paidAt!.addingTimeInterval(60)
+        )) else { preconditionFailure("快捷指令写入失败") }
+        // 前台完全不知道后台写过，直接记自己的第二笔。
+        try foreground.save(LedgerEntry(amountInCents: 300, direction: .expense, category: "其他",
+                                        note: "前台第二笔", date: recent))
+        let afterRace = LedgerStore(fileURL: raceURL)
+        precondition(afterRace.entries.contains { $0.id == shortcutEntry.id }, "后台记录被前台覆盖了")
+        precondition(afterRace.entries.count == 3)
+
+        // 一条记录坏掉只丢那一条，剩下的账还得能打开、能继续记。
+        let mixedURL = directory.appending(path: "mixed.json")
+        try Data("""
+        [{"id":"\(UUID().uuidString)","amountInCents":100,"isIncome":false,"category":"餐饮","note":"好的","date":0},
+         {"id":"broken","amountInCents":200}]
+        """.utf8).write(to: mixedURL)
+        let mixed = LedgerStore(fileURL: mixedURL)
+        precondition(!mixed.loadFailed && mixed.entries.count == 1 && mixed.entries.first?.note == "好的")
+        try mixed.save(LedgerEntry(amountInCents: 500, direction: .expense, category: "其他",
+                                   note: "新记账", date: recent))
+        precondition(LedgerStore(fileURL: mixedURL).entries.count == 2)
+
+        // 整份读不出来：原文件备份留底，从空账本继续，不能把用户锁死。
+        let corruptURL = directory.appending(path: "corrupt.json")
+        try Data("这根本不是账本".utf8).write(to: corruptURL)
+        let corrupt = LedgerStore(fileURL: corruptURL)
+        precondition(!corrupt.loadFailed && corrupt.entries.isEmpty)
+        precondition(corrupt.recoveredBackup.map { FileManager.default.fileExists(atPath: $0.path) } == true)
+        try corrupt.save(LedgerEntry(amountInCents: 900, direction: .income, category: "红包",
+                                     note: "恢复后", date: recent))
+        precondition(LedgerStore(fileURL: corruptURL).entries.count == 1)
 
         let legacyHome = LedgerEntry(amountInCents: 100, direction: .expense, category: "住房", note: "", date: recent)
         let newHome = LedgerEntry(amountInCents: 200, direction: .expense, category: "居住", note: "", date: recent)

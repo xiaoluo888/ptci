@@ -16,7 +16,11 @@ struct PaymentModelSettings: View {
     }
 
     private var model: PaymentModel {
-        provider == .deepSeek ? .deepSeekFlash : bailianModel
+        switch provider {
+        case .deepSeek: .deepSeekFlash
+        case .bailian: bailianModel
+        case .relay: .relayDeepSeek1017
+        }
     }
 
     var body: some View {
@@ -35,7 +39,7 @@ struct PaymentModelSettings: View {
                             }
                         }
                     } else {
-                        LabeledContent("模型", value: model.rawValue)
+                        LabeledContent("模型", value: model.modelID)
                     }
                 }
 
@@ -61,7 +65,7 @@ struct PaymentModelSettings: View {
                 } footer: {
                     Text(model.requiresThinking
                          ? "百炼的 glm-5.4 只支持思考模式，开启后才能用它识别账单。支付截图会发送给百炼。"
-                         : "支付截图会发送给选中的服务商。")
+                         : "支付截图会发送给\(provider.title)。")
                 }
             }
             .navigationTitle("识别模型")

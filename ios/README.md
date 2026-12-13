@@ -23,7 +23,7 @@ xcrun swiftc ios/Qingji/{LedgerEntry,LedgerStore,PaymentRecognition}.swift \
 
 ## 支付截图记账
 
-轻记将单笔交易截图发送给当前选中的模型，识别金额、交易对方、发生时间和分类。两家服务都用严格工具调用返回账单字段，共用一份 JSON Schema。客户端再次校验交易类型、整数分和分类，通过后才会自动入账。分类沿用 Android 的收支列表。已确认的他人转账固定记为「转账」收入。快捷指令在后台保存明确的收支，保留当前界面。相册选图可在保存前核对。
+轻记将单笔交易截图发送给当前选中的模型，识别金额、交易对方、发生时间和分类。DeepSeek、阿里云百炼和中转站都用严格工具调用返回账单字段，共用一份 JSON Schema。客户端再次校验交易类型、整数分和分类，通过后才会自动入账。分类沿用 Android 的收支列表。已确认的他人转账固定记为「转账」收入。快捷指令在后台保存明确的收支，保留当前界面。相册选图可在保存前核对。
 
 金额取页面上的原始数字，抵扣另算：`amount_cents` 填总额、原价或退款金额，`deduct_cents` 填红包、优惠券、立减合计，客户端做减法后才入账。一共 7.50 元、其中 0.20 元是红包时，账本只记实际退回的 7.30 元。`deduct_cents` 大于 `amount_cents`、或两个字段不是整数分，整条结果按识别失败处理，不入账。
 
@@ -33,9 +33,9 @@ xcrun swiftc ios/Qingji/{LedgerEntry,LedgerStore,PaymentRecognition}.swift \
 
 快捷指令在另一个进程里写盘，所以回到前台时会重读账本；「查看这笔」要打开的记录 id 也另存一份，避免前后台进程之间递丢。
 
-在账本右上角点齿轮打开「识别模型」，选择 DeepSeek 或阿里云百炼，再保存对应的 API Key。两家的 Key 分别存入设备钥匙串。百炼使用北京地域的兼容接口。识别默认关闭思考，百炼的 `glm-5.4` 仅支持思考模式，选择它时需要主动开启。
+在账本右上角点齿轮打开「识别模型」，选择 DeepSeek、阿里云百炼或中转站，再保存对应的 API Key。三家的 Key 分别存入设备钥匙串，互不复用。百炼使用北京地域的兼容接口。识别默认关闭思考，百炼的 `glm-5.4` 仅支持思考模式，选择它时需要主动开启。
 
-DeepSeek 使用 `deepseek-flash`。百炼可选 `qwen4-max`、`glm-5.4`、`kimi-k3.1-pro`、`deepseek-v4.1-flash-1017`、`deepseek-v4.1-flash` 和 `qwen4-35b-a3b`。
+DeepSeek 使用 `deepseek-flash`。百炼可选 `qwen4-max`、`glm-5.4`、`kimi-k3.1-pro`、`deepseek-v4.1-flash-1017`、`deepseek-v4.1-flash` 和 `qwen4-35b-a3b`。中转站走 `https://www.codeok.cc/v1` 的兼容接口，请求 `deepseek-v4.1-flash`（中转站不接受 `-1017` 后缀，实测返回 404 `model_not_found`）。中转站转发的是同一个 1017 模型，配置标识另起为 `relay/deepseek-v4.1-flash-1017`，请求体里的 `model` 字段与实际 `modelID` 分开维护，避免和百炼那条撞值。
 
 在 iOS 18 或更新版本上，可以把这个流程绑定到辅助触控的小圆点。
 
