@@ -302,14 +302,14 @@ private fun PermissionHint(perms: PermState, onOpenSettings: () -> Unit) {
             .padding(16.dp)
     ) {
         Text(
-            if (!perms.overlay) "悬浮球还没拿到悬浮窗权限" else "读屏服务还没打开",
+            if (!perms.overlay) "悬浮球还没拿到悬浮窗权限" else "悬浮球识别需要无障碍服务",
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             color = C.accent
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            "开启后付款时点一下球就能自动记账。点这里去设置。",
+            "想直接用截图记账，也可以用手机截图，再从分享菜单发给轻记。",
             fontSize = 11.5.sp,
             color = C.accent.copy(alpha = 0.75f)
         )

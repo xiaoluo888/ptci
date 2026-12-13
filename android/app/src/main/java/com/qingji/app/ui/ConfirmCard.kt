@@ -78,7 +78,7 @@ data class DuplicateInfo(
 /** 悬浮卡片要显示什么。识别是异步的，所以「正在识别」和「识别失败」也得是独立状态。 */
 sealed interface CardState {
     data object Loading : CardState
-    data class Failed(val message: String, val needsCapture: Boolean = false) : CardState
+    data class Failed(val message: String) : CardState
 
     /** [previous] 非空表示这个身份账本里已经有了，进卡片先问一句要不要再记 */
     data class Ready(val draft: CardDraft, val previous: DuplicateInfo? = null) : CardState
@@ -96,7 +96,6 @@ fun ConfirmCardHost(
     onUndo: suspend (id: Long) -> Unit,
     onEdit: () -> Unit,
     onManual: () -> Unit,
-    onGrantCapture: () -> Unit,
     onClose: () -> Unit
 ) {
     val ready = state as? CardState.Ready
@@ -178,7 +177,7 @@ fun ConfirmCardHost(
         ) {
             when {
                 state is CardState.Loading -> LoadingBody()
-                state is CardState.Failed -> FailedBody(state, onManual, onGrantCapture) {
+                state is CardState.Failed -> FailedBody(state, onManual) {
                     scope.launch { onClose() }
                 }
                 draft == null -> ManualBody(onManual)
@@ -251,7 +250,6 @@ private fun LoadingBody() {
 private fun FailedBody(
     state: CardState.Failed,
     onManual: () -> Unit,
-    onGrantCapture: () -> Unit,
     onClose: () -> Unit
 ) {
     Row(verticalAlignment = Alignment.Top) {
@@ -270,25 +268,13 @@ private fun FailedBody(
         )
     }
     Spacer(Modifier.height(12.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (state.needsCapture) {
-            Box(
-                Modifier
-                    .background(C.accent, RoundedCornerShape(11.dp))
-                    .clickable { onGrantCapture() }
-                    .padding(horizontal = 14.dp, vertical = 9.dp)
-            ) {
-                Text("去授权截屏", fontSize = 13.sp, color = androidx.compose.ui.graphics.Color.White)
-            }
-        }
-        Box(
-            Modifier
-                .background(C.lineSoft, RoundedCornerShape(11.dp))
-                .clickable { onManual() }
-                .padding(horizontal = 14.dp, vertical = 9.dp)
-        ) {
-            Text("手动记一笔", fontSize = 13.sp, color = C.ink)
-        }
+    Box(
+        Modifier
+            .background(C.lineSoft, RoundedCornerShape(11.dp))
+            .clickable { onManual() }
+            .padding(horizontal = 14.dp, vertical = 9.dp)
+    ) {
+        Text("手动记一笔", fontSize = 13.sp, color = C.ink)
     }
 }
 
