@@ -12,12 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 
-/**
- * 从相册挑一张已经截好的支付截图来识别。
- *
- * 这条路跟悬浮球那条共用同一个识别客户端，区别只在图从哪来：
- * 球走系统截屏，这里走相册。对应 iOS 账本页那个「取景器」按钮。
- */
+/** 识别相册选取或由系统分享进来的一张支付截图。 */
 sealed interface IntakeResult {
     /** 认出了一笔，交给记账面板预填 */
     data class Ok(val seed: DraftSeed) : IntakeResult
@@ -33,13 +28,13 @@ suspend fun intakeScreenshot(ctx: Context, uri: Uri): IntakeResult = withContext
     val key = App.prefs.apiKey(model.provider)
     if (key.isEmpty()) return@withContext IntakeResult.Notice(VisionException.MissingKey.message!!)
 
-    val raw = try {
-        ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-    } catch (_: Throwable) {
+    val jpeg = try {
+        shrink(ctx, uri)
+    } catch (_: java.io.IOException) {
         null
-    } ?: return@withContext IntakeResult.Notice("这张图打不开，换一张试试。")
-
-    val jpeg = shrink(raw) ?: return@withContext IntakeResult.Notice("这张图读不出来，换一张试试。")
+    } catch (_: RuntimeException) {
+        null
+    } ?: return@withContext IntakeResult.Notice("这张图读不出来，换一张试试。")
 
     try {
         val r = VisionClient.recognize(jpeg, model, key)
@@ -68,44 +63,41 @@ suspend fun intakeScreenshot(ctx: Context, uri: Uri): IntakeResult = withContext
     }
 }
 
-/** 相册里可能是 PNG/HEIC，统一转成限长的 JPEG 再发，省流量也省 token */
-private fun shrink(raw: ByteArray): ByteArray? {
+/** 输入可能是 PNG 或 HEIC，按目标尺寸解码后统一转成 JPEG。 */
+private fun shrink(ctx: Context, uri: Uri): ByteArray? {
+    val resolver = ctx.contentResolver
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
-    // 先用 2 的幂粗降采样把内存压下来，但要留出到 1600 的余量：
-    // 直接 while (edge / sample > 1600) 会把 2712 的长边砍成 1356，
-    // 页面上的金额、时间这些小字跟着糊掉，模型就开始漏字段。
+    // 先按 2 的幂降采样，保留至少 1600 的长边，再精确缩放，避免金额和时间的小字变糊。
     val edge = maxOf(bounds.outWidth, bounds.outHeight)
     var sample = 1
     while (edge / (sample * 2) >= MAX_EDGE) sample *= 2
 
-    val src = try {
-        BitmapFactory.decodeByteArray(raw, 0, raw.size, BitmapFactory.Options().apply { inSampleSize = sample })
-    } catch (_: Throwable) {
-        null
-    } ?: return null
-
-    // 再按精确比例缩到长边 1600，跟悬浮球那条路的 ScreenCapture.finish 同一个口径
-    val scaled = if (maxOf(src.width, src.height) > MAX_EDGE) {
-        val ratio = MAX_EDGE.toFloat() / maxOf(src.width, src.height)
-        Bitmap.createScaledBitmap(src, (src.width * ratio).toInt(), (src.height * ratio).toInt(), true)
-            .also { if (it !== src) src.recycle() }
-    } else {
-        src
-    }
-
-    return try {
-        val out = ByteArrayOutputStream(256 * 1024)
-        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
-        // 尺寸太小基本是缩略图，模型看不出东西；留一行日志便于排查「识别成 unknown」
-        com.qingji.app.util.Trace.d(
-            "intake raw=${raw.size} src=${bounds.outWidth}x${bounds.outHeight} " +
-                "sample=$sample out=${out.size()} jpeg=${scaled.width}x${scaled.height}"
-        )
-        out.toByteArray()
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    val src = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        ?: return null
+    try {
+        val srcEdge = maxOf(src.width, src.height)
+        val scaled = if (srcEdge > MAX_EDGE) {
+            val ratio = MAX_EDGE.toFloat() / srcEdge
+            Bitmap.createScaledBitmap(
+                src,
+                (src.width * ratio).toInt().coerceAtLeast(1),
+                (src.height * ratio).toInt().coerceAtLeast(1),
+                true
+            )
+        } else {
+            src
+        }
+        return try {
+            val out = ByteArrayOutputStream(256 * 1024)
+            if (scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)) out.toByteArray() else null
+        } finally {
+            if (scaled !== src) scaled.recycle()
+        }
     } finally {
-        scaled.recycle()
+        src.recycle()
     }
 }

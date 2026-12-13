@@ -167,8 +167,8 @@ keytool -list -v -keystore android/app/local.keystore -alias qingji | grep SHA1
 
 - Kotlin + Compose，包结构：`data`（Room/仓库/偏好）、`parse`（本地解析引擎）、`recognize`（截图 → 视觉模型识别）、`service`（无障碍/通知/悬浮球/截屏）、`ui`（界面）
 - 解析引擎的原则是**宁可放弃也不猜**：语境不成立时返回 `null`，让用户手动记，不允许硬凑一笔错账
-- 识别走两条路，优先级固定：**截屏 + 视觉模型 > 无障碍读文字 > 手动**。截屏是主路径（`service/ScreenCapture`），无障碍只在截屏不可用时兜底
-- 截图只在内存里流转：取帧 → 压成 JPEG → 发给你自己配的模型服务商 → 解析 → 立刻丢弃。**不要落盘、不要写相册**，也不要在识别完再删文件
+- 悬浮球优先用无障碍截取单张截图并交给视觉模型（`service/ScreenCapture`），也支持无障碍读文字。用户可把系统截图分享到轻记或从相册选图，两者共用 `ScreenshotIntake`，无需无障碍。轻记不发起屏幕共享或录屏
+- 轻记取得截图后只在内存里处理：取帧 → 压成 JPEG → 发给你自己配的模型服务商 → 解析 → 立刻丢弃。**不要落盘、不要写相册**，也不要在识别完再删文件
 - 发出去的图统一**长边 1600、JPEG 82**：悬浮球走 `ScreenCapture.finish`，相册走 `ScreenshotIntake.shrink`，两条路必须是同一个口径。相册那条别用 `inSampleSize` 按 2 的幂砍到 1600 以下——1220×2712 会被砍成 610×1356，金额和时间这些小字糊掉，模型就开始漏字段
 - 模型清单与提示词只有一份（`recognize/VisionModel`、`recognize/VisionPrompt`），与 iOS 端保持一致；改分类口径要同时改 `CategoryRules`
 - 视觉模型的返回值必须过 `VisionMapping` 校验：字段多了少了、分类不在表里、金额为 0，一律当识别失败，不许兜底猜

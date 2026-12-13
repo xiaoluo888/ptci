@@ -14,8 +14,8 @@ android {
         applicationId = "com.qingji.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 9
-        versionName = "1.2.2"
+        versionCode = 11
+        versionName = "1.2.4"
         vectorDrawables { useSupportLibrary = true }
         // 应用名走占位符，dev 变体可以改成「轻记 DEV」，避免两个图标分不清
         manifestPlaceholders["appLabel"] = "@string/app_name"
