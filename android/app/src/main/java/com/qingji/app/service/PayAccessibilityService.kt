@@ -255,10 +255,6 @@ class PayAccessibilityService : AccessibilityService() {
     /**
      * 静默截一张屏（API 30+）。
      *
-     * 这是截屏的主路径，比 MediaProjection 干净得多：
-     * 不弹授权框、不建虚拟屏、状态栏不会挂「屏幕共享中」，也不会有常驻通知。
-     * 代价是要开无障碍——但读屏本来就要开，等于顺带把截图能力拿到了。
-     *
      * 失败（FLAG_SECURE 界面、系统限流、服务被回收）返回 null，由调用方降级。
      */
     suspend fun grabFrame(): Bitmap? {

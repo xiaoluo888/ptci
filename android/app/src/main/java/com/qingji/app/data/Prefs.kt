@@ -8,6 +8,10 @@ class Prefs(context: Context) {
 
     private val sp = context.getSharedPreferences("qingji", Context.MODE_PRIVATE)
 
+    var lastUpdateCheckMs: Long
+        get() = sp.getLong("last_update_check", 0L)
+        set(value) = sp.edit().putLong("last_update_check", value).apply()
+
     var bubbleOn: Boolean
         get() = sp.getBoolean("bubble_on", true)
         set(v) = sp.edit().putBoolean("bubble_on", v).apply()
