@@ -34,12 +34,12 @@ import com.qingji.app.parse.PayParser
 import com.qingji.app.recognize.Recognized
 import com.qingji.app.recognize.VisionClient
 import com.qingji.app.recognize.VisionException
-import com.qingji.app.recognize.VisionMapping
+import com.qingji.app.recognize.VisionModel
 import com.qingji.app.ui.CardDraft
 import com.qingji.app.ui.CardState
 import com.qingji.app.ui.ConfirmCardHost
-import com.qingji.app.ui.DuplicateInfo
 import com.qingji.app.ui.MainActivity
+import com.qingji.app.ui.toDraftSeed
 import com.qingji.app.ui.theme.JijiTheme
 import com.qingji.app.util.Trace
 import kotlinx.coroutines.Dispatchers
@@ -218,16 +218,19 @@ class BubbleService : Service() {
         val pkg = currentPkg
         val service = PayAccessibilityService.instance
         val visionOn = App.prefs.visionOn
-        val keyMissing = visionOn && !App.prefs.hasKey(App.prefs.visionModel.provider)
+        val model = if (visionOn) App.prefs.visionModel else null
+        val keyMissing = visionOn && !App.prefs.hasKey(model)
         if (service != null) {
-            if (visionOn && !keyMissing && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                recognizeByScreenshot(service, pkg)
+            if (model != null && !keyMissing && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                recognizeByScreenshot(service, pkg, model)
             } else {
                 readByText(service, pkg)
             }
             return
         }
-        val message = if (keyMissing) {
+        val message = if (visionOn && model == null) {
+            VisionException.MissingModel.message!!
+        } else if (keyMissing) {
             "先在「设置 → 识别模型」填好 API Key，再把系统截图分享到轻记。"
         } else {
             "可以用手机自带的截图，再点「分享」发给轻记识别。点球直接截图需要开启无障碍。"
@@ -235,7 +238,7 @@ class BubbleService : Service() {
         showCard(CardState.Failed(message))
     }
 
-    private fun recognizeByScreenshot(service: PayAccessibilityService, pkg: String) {
+    private fun recognizeByScreenshot(service: PayAccessibilityService, pkg: String, model: VisionModel) {
         dismissCard()
         busy = true
         App.scope.launch {
@@ -255,8 +258,11 @@ class BubbleService : Service() {
 
                 mainHandler.post { showCard(CardState.Loading) }
 
-                val model = App.prefs.visionModel
-                val key = App.prefs.apiKey(model.provider)
+                if (model != App.prefs.visionModel) {
+                    fail("识别设置已更改，请重新点一次悬浮球。")
+                    return@launch
+                }
+                val key = App.prefs.apiKey(model)
                 if (key.isEmpty()) {
                     fail(VisionException.MissingKey.message ?: "还没填 API Key。")
                     return@launch
@@ -308,26 +314,13 @@ class BubbleService : Service() {
      * 由用户决定「跳过」还是「仍然记一笔」——机器只负责提醒，不替他决定。
      */
     private suspend fun showRecognizedCard(draft: CardDraft) {
-        val previous = App.repo.findDuplicate(
-            fp = identityOf(draft),
-            cents = draft.cents,
-            income = draft.income,
-            // 没有确切交易时间时不做「同金额同秒」的兜底，否则容易误判
-            ts = if (draft.exactTime) draft.time else null
-        )?.let {
-            DuplicateInfo(it.amountCents, it.income, it.ts, it.category)
-        }
-        mainHandler.post { showCard(CardState.Ready(draft, previous)) }
+        val previous = if (draft.internalTransfer) null else App.repo.findDuplicate(draft.toTx())
+        showReady(draft, previous)
     }
 
-    private fun identityOf(draft: CardDraft): String = Dedup.identity(
-        cents = draft.cents,
-        merchant = draft.merchant,
-        income = draft.income,
-        // 只有截图里明确写了交易时间才拿它当身份，否则退化成时间窗口
-        paidAt = if (draft.exactTime) draft.time else null,
-        now = System.currentTimeMillis()
-    )
+    private fun showReady(draft: CardDraft, previous: Tx?) {
+        mainHandler.post { showCard(CardState.Ready(draft, previous)) }
+    }
 
     private fun fail(message: String) {
         mainHandler.post { showCard(CardState.Failed(message)) }
@@ -335,17 +328,18 @@ class BubbleService : Service() {
 
     private fun visionDraft(r: Recognized, pkg: String): CardDraft {
         val source = if (pkg.isNotEmpty()) App.prefs.sourceName(pkg) else SOURCE_SCREENSHOT
+        val seed = r.toDraftSeed()
         return CardDraft(
-            cents = r.amountCents,
-            income = r.income,
-            merchant = r.merchant.ifEmpty { source },
-            category = r.category,
+            cents = seed.cents,
+            income = seed.income,
+            merchant = seed.merchant,
+            category = seed.category,
             source = source,
             // 结构化输出，字段齐全才走到这里，直接给自动入账的倒计时
             confidence = 92,
-            time = VisionMapping.ledgerTime(r.paidAt),
+            time = seed.time,
             internalTransfer = r.isInternalTransfer,
-            exactTime = r.paidAt != null
+            fingerprint = seed.fingerprint
         )
     }
 
@@ -430,17 +424,10 @@ class BubbleService : Service() {
         if (category != draft.category && draft.merchant != draft.source) {
             App.prefs.learnCategory(draft.merchant, category)
         }
-        val tx = Tx(
-            amountCents = draft.cents,
-            income = draft.income,
-            merchant = draft.merchant,
-            category = category,
-            source = draft.source,
-            ts = draft.time,
-            fingerprint = identityOf(draft),
-            auto = true
-        )
-        val id = App.repo.add(tx, allowDuplicate)
+        val tx = draft.toTx().copy(category = category)
+        val id = App.repo.add(tx, allowDuplicate) { previous ->
+            showReady(draft.copy(category = category), previous)
+        }
         if (id > 0L) buzz()
         return id
     }
@@ -469,6 +456,7 @@ class BubbleService : Service() {
                 putExtra(MainActivity.EXTRA_DRAFT_CATEGORY, draft.category)
                 putExtra(MainActivity.EXTRA_DRAFT_INCOME, draft.income)
                 putExtra(MainActivity.EXTRA_DRAFT_TIME, draft.time)
+                putExtra(MainActivity.EXTRA_DRAFT_FINGERPRINT, draft.fingerprint)
             }
         }
         try {

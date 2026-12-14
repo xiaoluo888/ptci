@@ -46,6 +46,8 @@ import com.qingji.app.parse.CategoryRules
 import com.qingji.app.ui.theme.C
 import com.qingji.app.ui.theme.categoryColor
 import com.qingji.app.ui.theme.tabular
+import com.qingji.app.data.Dedup
+import com.qingji.app.data.Tx
 import com.qingji.app.util.Fmt
 import com.qingji.app.util.TimeUtil
 import kotlinx.coroutines.delay
@@ -63,17 +65,13 @@ data class CardDraft(
     val raw: String = "",
     /** 本人账户之间的划转：只提示，不入账 */
     val internalTransfer: Boolean = false,
-    /** time 来自截图上的交易时间（不是「现在」）。查重靠它区分同额不同笔 */
-    val exactTime: Boolean = false
-)
-
-/** 已经记过的那一笔，用于「这笔记过了」的提示 */
-data class DuplicateInfo(
-    val cents: Long,
-    val income: Boolean,
-    val time: Long,
-    val category: String
-)
+    val fingerprint: String = Dedup.identity(cents, merchant, income, null, time)
+) {
+    fun toTx() = Tx(
+        amountCents = cents, income = income, merchant = merchant, category = category,
+        source = source, ts = time, fingerprint = fingerprint, auto = true
+    )
+}
 
 /** 悬浮卡片要显示什么。识别是异步的，所以「正在识别」和「识别失败」也得是独立状态。 */
 sealed interface CardState {
@@ -81,7 +79,7 @@ sealed interface CardState {
     data class Failed(val message: String) : CardState
 
     /** [previous] 非空表示这个身份账本里已经有了，进卡片先问一句要不要再记 */
-    data class Ready(val draft: CardDraft, val previous: DuplicateInfo? = null) : CardState
+    data class Ready(val draft: CardDraft, val previous: Tx? = null) : CardState
 }
 
 private enum class Phase {
@@ -182,7 +180,7 @@ fun ConfirmCardHost(
                 }
                 draft == null -> ManualBody(onManual)
                 draft.internalTransfer -> TransferBody(draft) { scope.launch { onClose() } }
-                previous != null && phase != Phase.Done -> {
+                previous != null && phase == Phase.Duplicate -> {
                     DuplicateBody(
                         draft = draft,
                         previous = previous,
@@ -316,7 +314,7 @@ private fun TransferBody(draft: CardDraft, onClose: () -> Unit) {
 @Composable
 internal fun DuplicateBody(
     draft: CardDraft,
-    previous: DuplicateInfo,
+    previous: Tx,
     secondsLeft: Int,
     progress: Float,
     onSkip: () -> Unit,
@@ -326,12 +324,13 @@ internal fun DuplicateBody(
     Column {
         Row(verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
-                Text("这笔已经记过了", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = C.warn)
+                Text("这笔可能已经记过了", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = C.warn)
                 Spacer(Modifier.height(4.dp))
+                val clock = if (Dedup.isDateOnly(previous.fingerprint)) "" else " ${TimeUtil.timeLabel(previous.ts)}"
                 Text(
-                    "上一笔：" + (if (previous.income) "收入 " else "支出 ") +
-                        Fmt.money(previous.cents) + " · " + previous.category +
-                        " · " + TimeUtil.timeLabel(previous.time),
+                    "已有记录：${TimeUtil.dateChip(previous.ts)}$clock\n" +
+                        "${previous.merchant.ifBlank { previous.category }} · " +
+                        (if (previous.income) "收入 " else "支出 ") + Fmt.money(previous.amountCents),
                     fontSize = 12.sp,
                     color = C.ink2
                 )
@@ -418,7 +417,9 @@ private fun Header(draft: CardDraft, category: String, modifier: Modifier = Modi
             Spacer(Modifier.height(3.dp))
             Text(
                 text = (if (draft.income) "收入" else "支出") +
-                    " · ${category} · ${draft.source} · ${TimeUtil.timeLabel(draft.time)}",
+                    " · ${category} · ${draft.source} · " +
+                        if (Dedup.isDateOnly(draft.fingerprint)) TimeUtil.dateChip(draft.time)
+                        else TimeUtil.timeLabel(draft.time),
                 fontSize = 11.sp,
                 color = C.ink3
             )

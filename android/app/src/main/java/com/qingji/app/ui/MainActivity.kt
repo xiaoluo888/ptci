@@ -5,11 +5,13 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -44,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,16 +68,19 @@ data class DraftSeed(
     val merchant: String,
     val category: String,
     val income: Boolean = false,
-    /** 识别出来的交易时间；认不出就是 null，由记账面板退回当前时间 */
-    val time: Long? = null,
+    val time: Long,
     /** 识别结果的交易身份，落库时写进 fingerprint，用来查重 */
     val fingerprint: String = "",
     /** 用户看过「已经记过了」仍然选择再记一条 */
     val allowDuplicate: Boolean = false
-)
+) {
+    fun toTx() = Tx(
+        amountCents = cents, merchant = merchant, category = category, income = income,
+        ts = time, fingerprint = fingerprint, source = "截图", auto = false
+    )
+}
 
-/** 相册识别撞上已有记录：草稿 + 那笔旧账，一起拿去问用户 */
-private data class DupHit(val seed: DraftSeed, val previous: Tx)
+private data class DupHit(val tx: Tx, val previous: Tx, val submitted: Boolean = false)
 
 data class PermState(
     val overlay: Boolean,
@@ -88,6 +94,7 @@ data class PermState(
 class MainActivity : ComponentActivity() {
 
     private var sharedScreenshot by mutableStateOf<Uri?>(null)
+    private var pendingDraft by mutableStateOf<DraftSeed?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -97,10 +104,14 @@ class MainActivity : ComponentActivity() {
         } else {
             BundleCompat.getParcelable(savedInstanceState, SHARED_SCREENSHOT, Uri::class.java)
         }
-        val seed = readSeed()
+        pendingDraft = readSeed(intent)
         setContent {
             com.qingji.app.ui.theme.JijiTheme {
-                Root(seed, sharedScreenshot, onShareHandled = { sharedScreenshot = null })
+                Root(
+                    pendingDraft, sharedScreenshot,
+                    onDraftHandled = { pendingDraft = null },
+                    onShareHandled = { sharedScreenshot = null }
+                )
             }
         }
     }
@@ -108,6 +119,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.sharedImage()?.let { sharedScreenshot = it }
+        readSeed(intent)?.let { pendingDraft = it }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -115,8 +127,7 @@ class MainActivity : ComponentActivity() {
         outState.putParcelable(SHARED_SCREENSHOT, sharedScreenshot)
     }
 
-    private fun readSeed(): DraftSeed? {
-        val i = intent ?: return null
+    private fun readSeed(i: Intent): DraftSeed? {
         if (i.action == Intent.ACTION_SEND) return null
         val cents = i.getLongExtra(EXTRA_DRAFT_CENTS, -1L)
         if (cents <= 0L) return null
@@ -126,7 +137,7 @@ class MainActivity : ComponentActivity() {
             merchant = i.getStringExtra(EXTRA_DRAFT_MERCHANT).orEmpty(),
             category = i.getStringExtra(EXTRA_DRAFT_CATEGORY) ?: "其他",
             income = i.getBooleanExtra(EXTRA_DRAFT_INCOME, false),
-            time = time.takeIf { it > 0L },
+            time = time.takeIf { it > 0L } ?: System.currentTimeMillis(),
             fingerprint = i.getStringExtra(EXTRA_DRAFT_FINGERPRINT).orEmpty()
         )
     }
@@ -190,16 +201,15 @@ fun rememberPermState(): PermState {
 }
 
 @Composable
-private fun Root(seed: DraftSeed?, sharedScreenshot: Uri?, onShareHandled: () -> Unit) {
+private fun Root(seed: DraftSeed?, sharedScreenshot: Uri?, onDraftHandled: () -> Unit, onShareHandled: () -> Unit) {
     var tab by remember { mutableIntStateOf(0) }
     var manualUpdateChecks by rememberSaveable { mutableIntStateOf(0) }
-    var sheet by remember { mutableStateOf<DraftSeed?>(seed) }
-    var sheetOpen by remember { mutableStateOf(seed != null) }
+    var sheet by remember { mutableStateOf<DraftSeed?>(null) }
+    var sheetOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<com.qingji.app.data.Tx?>(null) }
     var showApps by remember { mutableStateOf(false) }
     var showVisionSettings by remember { mutableStateOf(false) }
     var recognizing by remember { mutableStateOf(false) }
-    // 相册识别撞上已有记录时，先把草稿挂在这里等用户表态
     var duplicate by remember { mutableStateOf<DupHit?>(null) }
     val perms = rememberPermState()
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -211,31 +221,27 @@ private fun Root(seed: DraftSeed?, sharedScreenshot: Uri?, onShareHandled: () ->
         sheetOpen = true
     }
 
+    LaunchedEffect(seed, sheetOpen, duplicate, recognizing) {
+        if (seed != null && !sheetOpen && duplicate == null && !recognizing) {
+            openSheet(seed)
+            onDraftHandled()
+        }
+    }
+
     val recognizeScreenshot: (Uri) -> Unit = { uri ->
         recognizing = true
         scope.launch {
             try {
                 when (val result = intakeScreenshot(ctx, uri)) {
                     is IntakeResult.Ok -> {
-                        val seed = result.seed
-                        val fp = com.qingji.app.data.Dedup.identity(
-                            cents = seed.cents,
-                            merchant = seed.merchant,
-                            income = seed.income,
-                            paidAt = seed.time,
-                            now = System.currentTimeMillis()
-                        )
-                        val previous = App.repo.findDuplicate(
-                            fp = fp,
-                            cents = seed.cents,
-                            income = seed.income,
-                            ts = seed.time
-                        )
+                        val draft = result.seed
+                        val tx = draft.toTx()
+                        val previous = App.repo.findDuplicate(tx)
                         if (previous == null) {
-                            openSheet(seed.copy(fingerprint = fp))
+                            openSheet(draft)
                         } else {
                             // 记过了。先不落库，弹窗让用户表态；不管就是「不记录」
-                            duplicate = DupHit(seed.copy(fingerprint = fp), previous)
+                            duplicate = DupHit(tx, previous)
                         }
                     }
                     is IntakeResult.Notice -> toast(ctx, result.message)
@@ -253,15 +259,18 @@ private fun Root(seed: DraftSeed?, sharedScreenshot: Uri?, onShareHandled: () ->
     }
 
     if (sharedScreenshot != null && !showVisionSettings && !sheetOpen && duplicate == null && !recognizing) {
-        val provider = App.prefs.visionModel.provider
-        val hasKey = App.prefs.hasKey(provider)
+        val visionModel = App.prefs.visionModel
+        val hasKey = App.prefs.hasKey(visionModel)
         AlertDialog(
             onDismissRequest = onShareHandled,
             title = { Text("识别这张截图？") },
             text = {
                 Text(
-                    if (hasKey) "这张图会发送给${provider.title}识别。"
-                    else "先填写${provider.title}的 API Key，再识别这张截图。"
+                    when {
+                        visionModel == null -> "请先选择识别服务商，再识别这张截图。"
+                        hasKey -> "这张图会发送给${visionModel.supplierTitle}识别。"
+                        else -> "先填写${visionModel.supplierTitle}的 API Key，再识别这张截图。"
+                    }
                 )
             },
             dismissButton = { TextButton(onClick = onShareHandled) { Text("取消") } },
@@ -343,6 +352,7 @@ private fun Root(seed: DraftSeed?, sharedScreenshot: Uri?, onShareHandled: () ->
             AddSheet(
                 seed = sheet,
                 edit = editing,
+                onDuplicate = { tx, previous -> duplicate = DupHit(tx, previous, submitted = true) },
                 onDismiss = {
                     sheetOpen = false
                     sheet = null
@@ -351,15 +361,23 @@ private fun Root(seed: DraftSeed?, sharedScreenshot: Uri?, onShareHandled: () ->
             )
         }
 
-        // 相册识别撞上已有记录：用和悬浮球完全一样的那张卡片来问，不另造一个系统弹窗。
-        // 不选（返回键、点空白、倒计时走完）就当「不记录」——宁可不记，也不要多记一笔。
         duplicate?.let { hit ->
             DuplicatePromptCard(
                 hit = hit,
                 onSkip = { duplicate = null },
                 onKeep = {
-                    duplicate = null
-                    openSheet(hit.seed.copy(allowDuplicate = true))
+                    if (duplicate == hit) {
+                        duplicate = null
+                        val tx = hit.tx
+                        if (hit.submitted) {
+                            scope.launch { App.repo.add(tx, allowDuplicate = true) }
+                        } else {
+                            openSheet(DraftSeed(
+                                tx.amountCents, tx.merchant, tx.category, tx.income,
+                                tx.ts, tx.fingerprint, allowDuplicate = true
+                            ))
+                        }
+                    }
                 }
             )
         }
@@ -372,6 +390,7 @@ private fun Root(seed: DraftSeed?, sharedScreenshot: Uri?, onShareHandled: () ->
  */
 @Composable
 private fun BoxScope.DuplicatePromptCard(hit: DupHit, onSkip: () -> Unit, onKeep: () -> Unit) {
+    BackHandler(onBack = onSkip)
     val total = DUPLICATE_COUNTDOWN_MS
     var progress by remember { mutableStateOf(1f) }
     var secondsLeft by remember { mutableIntStateOf((total / 1000L).toInt()) }
@@ -387,6 +406,7 @@ private fun BoxScope.DuplicatePromptCard(hit: DupHit, onSkip: () -> Unit, onKeep
         onSkip()
     }
 
+    Box(Modifier.fillMaxSize().pointerInput(hit) { detectTapGestures { onSkip() } })
     Column(
         Modifier
             .align(Alignment.BottomCenter)
@@ -394,26 +414,23 @@ private fun BoxScope.DuplicatePromptCard(hit: DupHit, onSkip: () -> Unit, onKeep
             .navigationBarsPadding()
             .padding(horizontal = 12.dp)
             .padding(top = 8.dp, bottom = 14.dp)
+            .pointerInput(hit) { detectTapGestures {} }
             .background(C.surface, RoundedCornerShape(22.dp))
             .border(0.5.dp, C.line, RoundedCornerShape(22.dp))
             .padding(16.dp)
     ) {
         DuplicateBody(
             draft = CardDraft(
-                cents = hit.seed.cents,
-                income = hit.seed.income,
-                merchant = hit.seed.merchant,
-                category = hit.seed.category,
-                source = "截图",
+                cents = hit.tx.amountCents,
+                income = hit.tx.income,
+                merchant = hit.tx.merchant,
+                category = hit.tx.category,
+                source = hit.tx.source,
                 confidence = 92,
-                time = hit.seed.time ?: System.currentTimeMillis()
+                time = hit.tx.ts,
+                fingerprint = hit.tx.fingerprint
             ),
-            previous = DuplicateInfo(
-                cents = hit.previous.amountCents,
-                income = hit.previous.income,
-                time = hit.previous.ts,
-                category = hit.previous.category
-            ),
+            previous = hit.previous,
             secondsLeft = secondsLeft,
             progress = progress,
             onSkip = onSkip,
