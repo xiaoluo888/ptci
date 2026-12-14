@@ -10,9 +10,6 @@ object Fmt {
     /** 1234567 -> "12,345.67" */
     fun money(cents: Long): String = grouped.format(cents / 100.0)
 
-    /** 1234000 -> "12,340" */
-    fun moneyShort(cents: Long): String = groupedShort.format(cents / 100.0)
-
     /** 12340 -> "123.4"；小额（<100）保留两位，避免 14.90 显示成 14.9 */
     fun compact(cents: Long): String {
         val yuan = cents / 100.0

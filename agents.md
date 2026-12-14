@@ -169,7 +169,7 @@ keytool -list -v -keystore android/app/local.keystore -alias qingji | grep SHA1
 - 解析引擎的原则是**宁可放弃也不猜**：语境不成立时返回 `null`，让用户手动记，不允许硬凑一笔错账
 - 悬浮球优先用无障碍截取单张截图并交给视觉模型（`service/ScreenCapture`），也支持无障碍读文字。用户可把系统截图分享到轻记或从相册选图，两者共用 `ScreenshotIntake`，无需无障碍。轻记不发起屏幕共享或录屏
 - 轻记取得截图后只在内存里处理：取帧 → 压成 JPEG → 发给你自己配的模型服务商 → 解析 → 立刻丢弃。**不要落盘、不要写相册**，也不要在识别完再删文件
-- 发出去的图统一**长边 1600、JPEG 82**：悬浮球走 `ScreenCapture.finish`，相册走 `ScreenshotIntake.shrink`，两条路必须是同一个口径。相册那条别用 `inSampleSize` 按 2 的幂砍到 1600 以下——1220×2712 会被砍成 610×1356，金额和时间这些小字糊掉，模型就开始漏字段
+- 发出去的图统一**长边 1600、JPEG 82**：悬浮球 `ScreenCapture.grab` 和相册、系统分享 `ScreenshotIntake.shrink` 统一调用 `recognize/ScreenshotJpeg.encode`。相册那条别用 `inSampleSize` 按 2 的幂砍到 1600 以下——1220×2712 会被砍成 610×1356，金额和时间这些小字糊掉，模型就开始漏字段
 - 模型清单与提示词只有一份（`recognize/VisionModel`、`recognize/VisionPrompt`），与 iOS 端保持一致；改分类口径要同时改 `CategoryRules`
 - 自定义供应商（`recognize/VisionModel` 的 `CustomProvider`）只允许 OpenAI 兼容接口：请求体只发 `model` / `max_tokens` / `messages` / `tools` / `tool_choice`，**不许塞任何厂商私有参数**（`enable_thinking`、`thinking`、`reasoning_effort` 这类字段名各家不统一，中转网关对多余字段直接 400），也一律非流式。思考由服务端自己决定，客户端只负责把 token 上限和超时给够
 - 用户自己填的 Key 按供应商存（`key_<supplierKey>`）。自定义供应商的标识是 `custom:<id>`，与内置模型 id 不会撞；删供应商时那条 Key 一起清掉

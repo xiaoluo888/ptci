@@ -14,9 +14,11 @@ object PayParser {
         val merchant: String,
         val category: String,
         val source: String,
-        val confidence: Int,
-        val raw: String = ""
-    )
+        val confidence: Int
+    ) {
+        /** 悬浮球和通知共用同一条自动记账门槛。 */
+        val canAutoSave: Boolean get() = confidence >= 55
+    }
 
     private val MONEY_SIGN = Regex("""[¥￥]\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""")
     private val MONEY_RMB = Regex("""(?:RMB|CNY|人民币)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""")
@@ -150,11 +152,10 @@ object PayParser {
 
         val merchant = pickMerchant(clean, cand.lineIndex) ?: fallbackMerchant(pkg, prefs)
         val source = prefs?.sourceName(pkg) ?: defaultSource(pkg)
-        val category = when {
-            // 收入有自己的分类体系；支出仍按商户关键词归到消费类别
-            income -> CategoryRules.classifyIncome(merchant + " " + joined)
-            prefs != null && prefs.learnedCategory(merchant) != null -> prefs.learnedCategory(merchant)!!
-            else -> CategoryRules.classify(merchant + " " + joined)
+        val category = if (income) {
+            CategoryRules.classifyIncome(merchant + " " + joined)
+        } else {
+            prefs?.learnedCategory(merchant) ?: CategoryRules.classify(merchant + " " + joined)
         }
 
         var confidence = 40
@@ -169,8 +170,7 @@ object PayParser {
             merchant = merchant,
             category = category,
             source = source,
-            confidence = confidence.coerceIn(5, 99),
-            raw = clean.joinToString(" / ").take(300)
+            confidence = confidence.coerceIn(5, 99)
         )
     }
 

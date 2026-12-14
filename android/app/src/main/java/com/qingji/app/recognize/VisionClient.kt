@@ -2,6 +2,9 @@ package com.qingji.app.recognize
 
 import com.qingji.app.util.Trace
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -25,10 +28,15 @@ object VisionClient {
 
     suspend fun recognize(jpeg: ByteArray, model: VisionModel, key: String): Recognized =
         withContext(Dispatchers.IO) {
+            ensureActive()
             val body = buildBody(jpeg, model)
+            ensureActive()
             val conn = request(model, key)
-            post(conn, body)
-            val raw = if (model.streaming) readStream(conn, model) else readOnce(conn, model)
+            val raw = exchange(conn) {
+                post(conn, body)
+                if (model.streaming) readStream(conn, model) else readOnce(conn, model)
+            }
+            ensureActive()
             val payment = try {
                 decodeArguments(raw)
             } catch (e: VisionException) {
@@ -43,6 +51,21 @@ object VisionClient {
         }
 
     // ------------------------------------------------------------ 请求
+
+    // HttpURLConnection 是阻塞调用，取消协程时主动断开，迟到的响应也不再交给界面。
+    internal suspend fun <T> exchange(conn: HttpURLConnection, block: () -> T): T =
+        suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation {
+                // 取消通常来自主线程，关闭网络连接也交给 IO 线程。
+                Dispatchers.IO.asExecutor().execute { conn.disconnect() }
+            }
+            if (!continuation.isActive) return@suspendCancellableCoroutine
+            try {
+                continuation.resumeWith(runCatching(block))
+            } finally {
+                if (!continuation.isCancelled) conn.disconnect()
+            }
+        }
 
     private fun post(conn: HttpURLConnection, body: String) {
         try {
@@ -263,8 +286,6 @@ sealed class VisionException(message: String) : Exception(message) {
     object RateLimited : VisionException("请求太频繁了，等一会儿再试。")
     object Service : VisionException("识别服务暂时处理不了这张图。")
     object InvalidResponse : VisionException("模型返回的字段不完整或不合规，轻记没有保存。重试或换个模型。")
-    object CaptureFailed : VisionException("截屏失败，再点一次悬浮球试试。")
-    object CaptureNeedsPermission : VisionException("还没有截屏权限。去「设置 → 截图识别」里授权一次。")
     class ModelUnavailable(id: String) : VisionException("服务商不接受 $id 的请求，换个模型试试。")
     class Credentials(supplier: String) :
         VisionException("$supplier 的 API Key 无效，或者这个 Key 没有模型权限。")

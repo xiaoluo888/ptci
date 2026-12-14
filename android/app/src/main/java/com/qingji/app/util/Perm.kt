@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import androidx.core.app.NotificationManagerCompat
 import com.qingji.app.service.PayAccessibilityService
 import com.qingji.app.service.PayNotificationListener
 
@@ -34,9 +33,6 @@ object Perm {
         return enabled.split(':').any { ComponentName.unflattenFromString(it) == want }
     }
 
-    fun hasNotificationPermission(ctx: Context): Boolean =
-        NotificationManagerCompat.from(ctx).areNotificationsEnabled()
-
     fun openOverlaySettings(ctx: Context) {
         val i = Intent(
             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -58,17 +54,6 @@ object Perm {
             ctx,
             Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            Settings.ACTION_SETTINGS
-        )
-    }
-
-    fun openAppDetails(ctx: Context) {
-        safely(
-            ctx,
-            Intent(
-                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.parse("package:${ctx.packageName}")
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             Settings.ACTION_SETTINGS
         )
     }

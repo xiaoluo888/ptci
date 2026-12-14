@@ -35,6 +35,15 @@ class TimeUtilTest {
     }
 
     @Test
+    fun nextWeekStartsAtLocalMondayAcrossYears() {
+        val sunday = tsOf(2027, 1, 3, 23, 59)
+        val monday = tsOf(2027, 1, 4, 0, 0)
+        assertEquals(monday, TimeUtil.nextWeekStart(sunday))
+        assertEquals(monday, TimeUtil.startOfWeek(monday))
+        assertEquals(tsOf(2027, 1, 11, 0, 0), TimeUtil.nextWeekStart(monday))
+    }
+
+    @Test
     fun dateChip_marksToday() {
         assertTrue(TimeUtil.dateChip(System.currentTimeMillis()).startsWith("今天"))
     }

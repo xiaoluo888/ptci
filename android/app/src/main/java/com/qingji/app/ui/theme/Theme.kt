@@ -16,13 +16,13 @@ object C {
     val surface = Color(0xFFFFFFFF)
     val ink = Color(0xFF1A1917)
     val ink2 = Color(0xFF6B665D)
-    val ink3 = Color(0xFFA6A199)
+    val ink3 = Color(0xFF777168)
     val line = Color(0xFFECE8E0)
     val lineSoft = Color(0xFFF4F1EA)
     val accent = Color(0xFF2F6A54)
     val accentSoft = Color(0xFFE6F0EA)
     val income = Color(0xFF2F7A5B)
-    val warn = Color(0xFFC0573F)
+    val warn = Color(0xFFAC4934)
 }
 
 private fun cat(c: Long) = Color(c.toInt())

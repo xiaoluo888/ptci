@@ -1,15 +1,12 @@
 package com.qingji.app.service
 
 import android.graphics.Bitmap
+import com.qingji.app.recognize.ScreenshotJpeg
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 
 /** 把无障碍服务截取的单张画面压成 JPEG，全程只在内存中处理。 */
 object ScreenCapture {
-
-    private const val MAX_EDGE = 1600
-    private const val JPEG_QUALITY = 82
 
     sealed interface Shot {
         data class Ok(val jpeg: ByteArray) : Shot
@@ -20,22 +17,13 @@ object ScreenCapture {
     suspend fun grab(service: PayAccessibilityService): Shot = withContext(Dispatchers.Default) {
         val bitmap = service.grabFrame() ?: return@withContext Shot.Empty
         try {
-            finish(bitmap)
+            if (isBlank(bitmap)) return@withContext Shot.Blank
+            val jpeg = ScreenshotJpeg.encode(bitmap) ?: return@withContext Shot.Empty
+            Shot.Ok(jpeg)
         } catch (_: RuntimeException) {
             Shot.Empty
         } finally {
             bitmap.recycle()
-        }
-    }
-
-    private fun finish(bitmap: Bitmap): Shot {
-        if (isBlank(bitmap)) return Shot.Blank
-        val scaled = scaleDown(bitmap)
-        return try {
-            val jpeg = compress(scaled)
-            if (jpeg == null) Shot.Empty else Shot.Ok(jpeg)
-        } finally {
-            if (scaled !== bitmap) scaled.recycle()
         }
     }
 
@@ -61,24 +49,6 @@ object ScreenCapture {
             false
         } finally {
             if (tiny !== bmp) tiny.recycle()
-        }
-    }
-
-    private fun scaleDown(src: Bitmap): Bitmap {
-        val edge = maxOf(src.width, src.height)
-        if (edge <= MAX_EDGE) return src
-        val ratio = MAX_EDGE.toFloat() / edge
-        val w = (src.width * ratio).toInt().coerceAtLeast(1)
-        val h = (src.height * ratio).toInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(src, w, h, true)
-    }
-
-    private fun compress(bmp: Bitmap): ByteArray? {
-        val out = ByteArrayOutputStream(256 * 1024)
-        return try {
-            if (bmp.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)) out.toByteArray() else null
-        } catch (_: Throwable) {
-            null
         }
     }
 }
