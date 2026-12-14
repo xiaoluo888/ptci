@@ -5,7 +5,9 @@ struct LedgerView: View {
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var ledger: LedgerStore
     @ObservedObject private var paymentInbox = PaymentInbox.shared
-    @State private var month = LedgerDates.startOfMonth(Date())
+    @State private var today = LedgerDates.calendar.startOfDay(for: Date())
+    @State private var selectedMonth: Date?
+    @State private var period: LedgerPeriod = .month
     @State private var search = ""
     @State private var searching = false
     @State private var activeSheet: LedgerSheet?
@@ -15,84 +17,72 @@ struct LedgerView: View {
     @FocusState private var searchFocused: Bool
 
     var body: some View {
-        let monthly = LedgerDates.entries(ledger.entries, inMonthOf: month)
+        let date = selectedMonth ?? today
+        let overview = LedgerOverview(ledger.entries, date: date, selected: period)
+        let periodName = selectedMonth == nil ? period.rawValue : "当月"
+        let dateLabel = period.dateLabel(for: date)
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let visible = query.isEmpty ? monthly : monthly.filter { $0.matches(query) }
-        let days = Dictionary(grouping: visible) { LedgerDates.calendar.startOfDay(for: $0.date) }
+        let visible = query.isEmpty ? overview.entries : overview.entries.filter { $0.matches(query) }
+        let calendar = LedgerDates.calendar
+        let days = Dictionary(grouping: visible) { calendar.startOfDay(for: $0.date) }
 
-        NavigationStack {
+        ScrollViewReader { scroll in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    header.id("top")
                     if ledger.loadFailed {
                         ContentUnavailableView("账本暂时打不开", systemImage: "exclamationmark.circle")
                     } else {
-                        if searching {
-                            searchField
+                        if searching { searchField }
+                        LedgerSummary(
+                            totals: overview.totals, period: $period,
+                            historicalMonth: selectedMonth == nil ? nil : dateLabel,
+                            pickMonth: { activeSheet = .monthPicker },
+                            returnToCurrent: { selectedMonth = nil }
+                        )
+
+                        if !overview.breakdown.slices.isEmpty {
+                            ExpenseBreakdown(breakdown: overview.breakdown)
+                                .onTapGesture { activeSheet = .statistics }
+                                .accessibilityAction(named: "查看全部分类") { activeSheet = .statistics }
                         }
-
-                        MonthSummaryCard(totals: LedgerTotals(monthly), month: month) {
-                            activeSheet = .monthPicker
-                        } showStatistics: {
-                            activeSheet = .statistics
-                        }
-
-                        Text("记账明细")
-                            .font(.title3.weight(.semibold))
-                            .accessibilityAddTraits(.isHeader)
-
                         if days.isEmpty {
-                            emptyState(isSearching: !query.isEmpty)
+                            emptyState(periodName: periodName, isSearching: !query.isEmpty)
                         }
                         ForEach(days.keys.sorted(by: >), id: \.self) { day in
-                            DayCard(day: day, entries: days[day, default: []], showsTotals: query.isEmpty) { entry in
+                            DayCard(day: day, today: today, entries: days[day, default: []],
+                                    showsTotals: query.isEmpty) { entry in
                                 searchFocused = false
                                 activeSheet = .editor(entry)
                             }
                         }
                     }
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
+                .padding(.horizontal, 20)
+                .padding(.top, 4)
                 .padding(.bottom, 16)
                 .frame(maxWidth: 640)
                 .frame(maxWidth: .infinity)
             }
-            .background(LedgerCanvas())
-            .navigationTitle("账本")
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
+            .scrollDismissesKeyboard(.interactively)
+            .foregroundStyle(LedgerColors.ink)
+            .background(LedgerColors.paper.ignoresSafeArea())
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                HStack(spacing: 0) {
+                    navigationButton("账本", icon: "receipt", selected: true) {
+                        withAnimation { scroll.scrollTo("top", anchor: .top) }
+                    }
+                    navigationButton("统计", icon: "chart.pie") {
+                        activeSheet = .statistics
+                    }
+                    .disabled(ledger.loadFailed)
+                    navigationButton("设置", icon: "slider.horizontal.3") {
                         showingModelSettings = true
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
-                    .accessibilityLabel("识别模型")
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    if !ledger.loadFailed {
-                        PhotosPicker(selection: $selectedScreenshot, matching: .images) {
-                            Image(systemName: "viewfinder")
-                        }
-                        .accessibilityLabel("识别支付截图")
                     }
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    if !ledger.loadFailed {
-                        Button {
-                            searching.toggle()
-                            if !searching {
-                                search = ""
-                                searchFocused = false
-                            }
-                        } label: {
-                            Image(systemName: searching ? "xmark" : "magnifyingglass")
-                        }
-                        .accessibilityLabel(searching ? "关闭搜索" : "搜索账目")
-                    }
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
-                addButton
+                .padding(.top, 6)
+                .background(LedgerColors.paper.ignoresSafeArea(edges: .bottom))
+                .overlay(alignment: .top) { Divider() }
             }
             .task(id: selectedScreenshot) {
                 guard let item = selectedScreenshot else { return }
@@ -138,8 +128,12 @@ struct LedgerView: View {
             .onChange(of: paymentInbox.entryToOpen, initial: true) { _, _ in
                 openPendingEntry()
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+                refreshDate()
+            }
             .onChange(of: scenePhase, initial: true) { _, phase in
                 guard phase == .active else { return }
+                refreshDate()
                 // 快捷指令在后台写盘，回到前台先重读，才能看到并打开刚记的那笔。
                 ledger.reloadFromDisk()
                 openPendingEntry()
@@ -150,16 +144,19 @@ struct LedgerView: View {
             }) { sheet in
                 switch sheet {
                 case .monthPicker:
-                    LedgerMonthPicker(month: $month)
+                    LedgerMonthPicker(month: Binding(
+                        get: { LedgerDates.startOfMonth(date) },
+                        set: selectMonth
+                    ))
                 case .statistics:
-                    LedgerStatistics(month: month, entries: monthly)
+                    LedgerStatistics(dateLabel: dateLabel, periodName: periodName, entries: overview.entries)
                 case .editor(let entry):
                     EntryEditor(entry: entry, date: dateForNewEntry) { savedDate in
-                        showSavedMonth(savedDate)
+                        revealEntry(savedDate)
                     }
                 case .payment(let draft):
                     EntryEditor(entry: nil, date: Date(), paymentDraft: draft) { savedDate in
-                        showSavedMonth(savedDate)
+                        revealEntry(savedDate)
                     }
                 }
             }
@@ -177,7 +174,7 @@ struct LedgerView: View {
         guard let entry else { return }
         paymentInbox.clearPendingEntry(id)
         searchFocused = false
-        showSavedMonth(entry.date)
+        revealEntry(entry.date)
         activeSheet = .editor(entry)
     }
 
@@ -192,15 +189,27 @@ struct LedgerView: View {
         paymentInbox.pending = nil
     }
 
-    private func showSavedMonth(_ date: Date) {
-        month = LedgerDates.startOfMonth(date)
+    private func refreshDate() {
+        today = LedgerDates.calendar.startOfDay(for: Date())
+        if selectedMonth == LedgerDates.startOfMonth(today) { selectedMonth = nil }
+    }
+
+    private func selectMonth(_ date: Date) {
+        let month = LedgerDates.startOfMonth(date)
+        selectedMonth = month == LedgerDates.startOfMonth(today) ? nil : month
+        period = .month
+    }
+
+    private func revealEntry(_ date: Date) {
+        if !period.range(containing: selectedMonth ?? today).contains(date) {
+            selectMonth(date)
+        }
         search = ""
         searching = false
     }
 
     private var dateForNewEntry: Date {
-        let today = Date()
-        return LedgerDates.startOfMonth(today) == month ? today : month
+        selectedMonth ?? Date()
     }
 
     private var searchField: some View {
@@ -226,30 +235,77 @@ struct LedgerView: View {
         .background(.background, in: RoundedRectangle(cornerRadius: 14))
     }
 
-    private var addButton: some View {
-        Button {
-            searchFocused = false
-            activeSheet = .editor(nil)
-        } label: {
-            Label("记一笔", systemImage: "plus")
-                .font(.headline)
-                .frame(maxWidth: .infinity, minHeight: 32)
+    private var header: some View {
+        HStack(spacing: 8) {
+            TimelineView(.everyMinute) { context in
+                Text(greeting(at: context.date))
+                    .font(.footnote)
+                    .foregroundStyle(LedgerColors.muted)
+            }
+            Spacer()
+            Button {
+                searching.toggle()
+                if !searching {
+                    search = ""
+                    searchFocused = false
+                }
+            } label: {
+                Image(systemName: searching ? "xmark" : "magnifyingglass")
+                    .foregroundStyle(LedgerColors.muted)
+                    .frame(width: 40, height: 44)
+            }
+            .accessibilityLabel(searching ? "关闭搜索" : "搜索账目")
+            PhotosPicker(selection: $selectedScreenshot, matching: .images) {
+                headerIcon("photo.badge.magnifyingglass")
+            }
+            .accessibilityLabel("识别支付截图")
+            Button {
+                searchFocused = false
+                activeSheet = .editor(nil)
+            } label: {
+                headerIcon("plus")
+            }
+            .accessibilityLabel("记一笔")
         }
-        .buttonStyle(.borderedProminent)
-        .tint(LedgerColors.action)
-        .controlSize(.large)
+        .buttonStyle(.plain)
         .disabled(ledger.loadFailed)
-        .frame(maxWidth: 604)
-        .padding(.horizontal, 18)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
-        .frame(maxWidth: .infinity)
-        .background(.regularMaterial)
     }
 
-    private func emptyState(isSearching: Bool) -> some View {
+    private func greeting(at time: Date) -> String {
+        switch LedgerDates.calendar.component(.hour, from: time) {
+        case 0..<6: "凌晨了"
+        case 6..<11: "早上好"
+        case 11..<14: "中午好"
+        case 14..<18: "下午好"
+        default: "晚上好"
+        }
+    }
+
+    private func headerIcon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.title3.weight(.medium))
+            .frame(width: 44, height: 44)
+            .background(LedgerColors.surface, in: Circle())
+    }
+
+    private func navigationButton(_ title: String, icon: String, selected: Bool = false,
+                                  action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: icon).font(.title3.weight(.medium))
+                Text(title).font(.caption)
+            }
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .foregroundStyle(selected ? LedgerColors.action : LedgerColors.muted)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func emptyState(periodName: String, isSearching: Bool) -> some View {
         ContentUnavailableView(
-            isSearching ? "没有匹配的记录" : "这个月还没有记录",
+            isSearching ? "没有匹配的记录" : "\(periodName)还没有记录",
             systemImage: isSearching ? "magnifyingglass" : "list.bullet.rectangle"
         )
         .frame(maxWidth: .infinity)
@@ -275,59 +331,60 @@ private enum LedgerSheet: Identifiable {
 
 private struct DayCard: View {
     let day: Date
+    let today: Date
     let entries: [LedgerEntry]
     let showsTotals: Bool
     let edit: (LedgerEntry) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            heading
-                .padding(.vertical, 13)
+            HStack {
+                Text(dayLabel)
+                    .font(.subheadline)
+                    .foregroundStyle(LedgerColors.secondary)
+                Spacer()
+                if showsTotals {
+                    let totals = LedgerTotals(entries)
+                    if totals.income > 0 {
+                        Text("收入 \(Money.amount(totals.income))")
+                            .foregroundStyle(LedgerColors.income)
+                    }
+                    if totals.expense > 0 || totals.income == 0 {
+                        Text("支出 \(Money.amount(totals.expense))")
+                            .foregroundStyle(LedgerColors.muted)
+                    }
+                }
+            }
+            .font(.footnote)
+            .monospacedDigit()
+            .padding(.top, 6)
+            .padding(.bottom, 8)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
 
             ForEach(entries) { entry in
-                Divider()
                 Button {
                     edit(entry)
                 } label: {
                     EntryRow(entry: entry)
-                        .padding(.vertical, 11)
+                        .padding(.vertical, 10)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 14)
-        .background(.background, in: RoundedRectangle(cornerRadius: 18))
     }
 
-    private var heading: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                dayLabel
-                Spacer(minLength: 0)
-                totalsLabel
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                dayLabel
-                totalsLabel
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-    }
-
-    private var dayLabel: some View {
-        Text(day, format: .dateTime.month(.defaultDigits).day().weekday(.abbreviated).locale(LedgerDates.locale))
-            .font(.subheadline.weight(.semibold))
-    }
-
-    @ViewBuilder private var totalsLabel: some View {
-        if showsTotals {
-            let totals = LedgerTotals(entries)
-            Text("支 \(Money.format(totals.expense)) · 收 \(Money.format(totals.income))")
-                .font(.caption)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
+    private var dayLabel: String {
+        let calendar = LedgerDates.calendar
+        switch calendar.dateComponents([.day], from: day, to: today).day {
+        case 0: return "今天"
+        case 1: return "昨天"
+        case 2: return "前天"
+        default:
+            let style = Date.FormatStyle.dateTime.month(.defaultDigits).day().locale(LedgerDates.locale)
+            return day.formatted(calendar.isDate(day, equalTo: today, toGranularity: .year)
+                                 ? style.weekday(.wide) : style.year())
         }
     }
 }
@@ -336,38 +393,37 @@ private struct EntryRow: View {
     let entry: LedgerEntry
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: entry.direction.icon(for: entry.displayCategory))
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(entry.isIncome ? LedgerColors.income : LedgerColors.expense)
+        let color = LedgerColors.category(entry.displayCategory)
+        let note = entry.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        HStack(spacing: 12) {
+            Circle()
+                .fill(color)
+                .frame(width: 9, height: 9)
                 .frame(width: 36, height: 36)
-                .background(
-                    (entry.isIncome ? LedgerColors.income : LedgerColors.expense).opacity(0.12),
-                    in: RoundedRectangle(cornerRadius: 11)
-                )
+                .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 11))
                 .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(entry.displayCategory)
-                    .font(.subheadline.weight(.semibold))
+            VStack(alignment: .leading, spacing: 5) {
+                Text(note.isEmpty ? entry.displayCategory : note)
+                    .font(.body)
+                    .lineLimit(1)
                 HStack(spacing: 5) {
-                    Text(entry.date, format: .dateTime.hour(.defaultDigits(amPM: .omitted)).minute())
-                    if !entry.note.isEmpty {
-                        Text("·")
-                            .accessibilityHidden(true)
-                        Text(entry.note)
-                            .lineLimit(2)
-                    }
+                    if !note.isEmpty { Text("\(entry.displayCategory) ·") }
+                    Text(entry.paymentFingerprint == nil ? "手动" : "截图识别")
+                    Text("·")
+                    Text(entry.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(LedgerDates.locale))
                 }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                .font(.caption)
+                .foregroundStyle(LedgerColors.muted)
+                .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-
-            Text(Money.format(entry.isIncome ? entry.amountInCents : -entry.amountInCents))
-                .font(.subheadline.weight(.semibold))
+            Text((entry.isIncome ? "+" : "") + Money.amount(entry.amountInCents))
+                .font(.body.weight(.medium))
                 .monospacedDigit()
-                .foregroundStyle(entry.isIncome ? LedgerColors.income : Color.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .foregroundStyle(entry.isIncome ? LedgerColors.income : LedgerColors.ink)
+                .accessibilityLabel("\(entry.direction.rawValue)\(Money.format(entry.amountInCents))")
         }
         .accessibilityElement(children: .combine)
     }
