@@ -60,11 +60,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.qingji.app.App
+import com.qingji.app.BuildConfig
 import com.qingji.app.data.SCREENSHOT_SOURCE
 import com.qingji.app.data.Tx
 import com.qingji.app.service.BubbleService
 import com.qingji.app.ui.theme.C
 import com.qingji.app.update.AppUpdateClient
+import com.qingji.app.update.WhatsNew
 import com.qingji.app.util.Perm
 import kotlinx.coroutines.launch
 
@@ -275,7 +277,25 @@ private fun Root(seed: EntrySheet?, sharedScreenshot: Uri?, onDraftHandled: () -
         )
     }
 
-    if (AppUpdateClient.enabled) UpdatePrompt(manualUpdateChecks)
+    var showWhatsNew by rememberSaveable(key = "whatsNew-${BuildConfig.VERSION_CODE}") {
+        mutableStateOf(AppUpdateClient.enabled && WhatsNew.shouldShow(ctx, App.prefs.lastShownVersionCode))
+    }
+    // 从分享或悬浮球进来时先处理账单，避免挡住识别或查重。
+    val canShowWhatsNew = seed == null && sharedScreenshot == null && sheet == null &&
+        duplicate == null && !recognizing && !showVisionSettings && !showApps
+    if (showWhatsNew && canShowWhatsNew) {
+        WhatsNewDialog { showWhatsNew = false }
+    } else if (!showWhatsNew && AppUpdateClient.enabled) {
+        UpdatePrompt(manualUpdateChecks)
+    }
+    if (AppUpdateClient.enabled && (!showWhatsNew || canShowWhatsNew)) {
+        // 新装只记录基线，升级则等弹窗实际显示后再记录，推迟展示期间退出不会漏掉。
+        LaunchedEffect(Unit) {
+            if (App.prefs.lastShownVersionCode < BuildConfig.VERSION_CODE) {
+                App.prefs.lastShownVersionCode = BuildConfig.VERSION_CODE
+            }
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         if (showVisionSettings) {
@@ -315,7 +335,8 @@ private fun Root(seed: EntrySheet?, sharedScreenshot: Uri?, onDraftHandled: () -
                             perms = perms,
                             onManageApps = { showApps = true },
                             onConfigureVision = { showVisionSettings = true },
-                            onCheckUpdate = if (AppUpdateClient.enabled) ({ manualUpdateChecks++ }) else null
+                            onCheckUpdate = if (AppUpdateClient.enabled) ({ manualUpdateChecks++ }) else null,
+                            onShowWhatsNew = { showWhatsNew = true }
                         )
                     }
                 }

@@ -52,7 +52,8 @@ internal fun UpdatePrompt(manualChecks: Int) {
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var checking by remember { mutableStateOf(false) }
-    var handledChecks by rememberSaveable { mutableStateOf(0) }
+    // 关闭「本次更新」后会重新进入组合，不重放之前点过的手动检查。
+    var handledChecks by rememberSaveable { mutableStateOf(manualChecks) }
     var release by remember { mutableStateOf<GitHubRelease?>(null) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
     val downloadProgress = remember { MutableStateFlow(0) }
