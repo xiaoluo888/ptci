@@ -59,7 +59,14 @@ object VisionClient {
         conn.requestMethod = "POST"
         conn.doOutput = true
         conn.connectTimeout = 15_000
-        conn.readTimeout = if (model.thinking) 60_000 else 30_000
+        // 自定义供应商走中转网关，排队时间不受我们控制：实测同一张图 4–10 秒，
+        // 偶尔能拖到 60 秒以上。给 30 秒会把这种抖动直接判成「连不上」，
+        // 白等一场还拿不到结果，所以一律给足 90 秒。
+        conn.readTimeout = when {
+            model is VisionModel.Custom -> 90_000
+            model.thinking -> 60_000
+            else -> 30_000
+        }
         conn.setRequestProperty("Content-Type", "application/json")
         conn.setRequestProperty("Authorization", "Bearer $key")
         conn.setRequestProperty("Accept", if (model.streaming) "text/event-stream" else "application/json")
