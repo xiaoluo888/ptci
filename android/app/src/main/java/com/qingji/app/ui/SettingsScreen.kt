@@ -62,7 +62,8 @@ fun SettingsScreen(
     perms: PermState,
     onManageApps: () -> Unit,
     onConfigureVision: () -> Unit,
-    onCheckUpdate: (() -> Unit)? = null
+    onCheckUpdate: (() -> Unit)? = null,
+    onShowWhatsNew: () -> Unit
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -243,10 +244,7 @@ fun SettingsScreen(
 
         SectionTitle("关于")
         SettingsCard {
-            Row(Modifier.padding(vertical = 6.dp)) {
-                Text("版本", fontSize = 13.sp, color = C.ink2, modifier = Modifier.weight(1f))
-                Text(BuildConfig.VERSION_NAME, fontSize = 13.sp, color = C.ink3)
-            }
+            LinkRow("本次更新", "轻记 ${BuildConfig.VERSION_NAME}", onShowWhatsNew)
             if (onCheckUpdate != null) {
                 SettingsDivider()
                 LinkRow("检查更新", "查看 GitHub 上的安卓正式版", onCheckUpdate)

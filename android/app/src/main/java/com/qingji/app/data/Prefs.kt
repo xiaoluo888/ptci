@@ -11,6 +11,10 @@ class Prefs internal constructor(private val sp: SharedPreferences) {
 
     constructor(context: Context) : this(context.getSharedPreferences("qingji", Context.MODE_PRIVATE))
 
+    var lastShownVersionCode: Int
+        get() = sp.getInt("last_shown_version_code", 0)
+        set(value) = sp.edit().putInt("last_shown_version_code", value).apply()
+
     var lastUpdateCheckMs: Long
         get() = sp.getLong("last_update_check", 0L)
         set(value) = sp.edit().putLong("last_update_check", value).apply()

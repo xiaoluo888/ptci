@@ -110,6 +110,7 @@ cd android && ./gradlew :app:testDebugUnitTest :app:assembleDev
 - 稳定版：语义化版本 `主.次.修`，同时 `versionCode` 递增（每次发版 +1）
 - dev 版：由 `versionNameSuffix` 自动加 `-DEV`，不用手动改
 - 版本号在 `android/app/build.gradle.kts` 的 `defaultConfig` 里统一维护
+- 升级版本时同步更新 `update/WhatsNew.kt` 中的版本名和中文说明，供升级后首次打开和「设置 → 关于 → 本次更新」离线展示。
 
 ---
 
