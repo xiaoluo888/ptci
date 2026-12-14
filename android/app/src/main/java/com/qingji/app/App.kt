@@ -10,15 +10,13 @@ import com.qingji.app.util.Trace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 
 class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        instance = this
         prefs = Prefs(this)
-        repo = Repo(AppDb.build(this).txDao())
+        repo = Repo(AppDb.build(this).txDao(), prefs::learnCategory)
         Trace.init(this)
         ensureChannels()
     }
@@ -51,20 +49,11 @@ class App : Application() {
         const val CHANNEL_QUIET = "jiji_service"
         const val CHANNEL_ALERT = "jiji_alert"
 
-        lateinit var instance: App
-            private set
         lateinit var prefs: Prefs
             private set
         lateinit var repo: Repo
             private set
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-        fun save(tx: com.qingji.app.data.Tx, onDone: (Long) -> Unit = {}) {
-            scope.launch {
-                val id = repo.add(tx)
-                onDone(id)
-            }
-        }
     }
 }

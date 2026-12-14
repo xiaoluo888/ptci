@@ -5,14 +5,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-class Repo(private val dao: TxDao) {
+class Repo(
+    private val dao: TxDao,
+    private val learnCategory: (String, String) -> Unit = { _, _ -> }
+) {
     private val insertLock = Mutex()
 
-    fun recent(): Flow<List<Tx>> = dao.recent()
-
     fun range(from: Long, to: Long): Flow<List<Tx>> = dao.range(from, to)
-
-    fun byCategory(from: Long, to: Long): Flow<List<CategorySum>> = dao.byCategory(from, to)
 
     /**
      * 入账。默认查重：同一个身份已经存在就返回 -1，由界面去问用户要不要再记一笔。
@@ -21,6 +20,7 @@ class Repo(private val dao: TxDao) {
     suspend fun add(
         tx: Tx,
         allowDuplicate: Boolean = false,
+        userCategorized: Boolean = !tx.auto,
         onDuplicate: (Tx) -> Unit = {}
     ): Long = insertLock.withLock {
         val previous = if (allowDuplicate) null else findDuplicate(tx)
@@ -28,7 +28,9 @@ class Repo(private val dao: TxDao) {
             onDuplicate(previous)
             return@withLock -1L
         }
-        dao.insert(tx)
+        val id = dao.insert(tx)
+        if (id > 0 && userCategorized) learnExpense(tx)
+        id
     }
 
     suspend fun findDuplicate(tx: Tx): Tx? {
@@ -44,11 +46,18 @@ class Repo(private val dao: TxDao) {
 
     suspend fun remove(id: Long) = dao.deleteById(id)
 
-    suspend fun update(tx: Tx) = dao.update(tx)
+    suspend fun update(tx: Tx) {
+        if (dao.update(tx) > 0) learnExpense(tx)
+    }
+
+    // 只在写入成功后学习。收入有独立分类，不能覆盖同一商户的支出偏好。
+    private fun learnExpense(tx: Tx) {
+        if (!tx.income && tx.merchant.isNotBlank() && tx.merchant != tx.source) {
+            learnCategory(tx.merchant, tx.category)
+        }
+    }
 
     suspend fun clear() = dao.clearAll()
 
     suspend fun allSync(): List<Tx> = dao.allSync()
-
-    suspend fun sum(from: Long, to: Long): Long = dao.sumExpense(from, to) ?: 0L
 }

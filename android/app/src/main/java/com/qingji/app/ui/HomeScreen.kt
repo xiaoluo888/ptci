@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import com.qingji.app.App
 import com.qingji.app.data.Dedup
 import com.qingji.app.data.Tx
+import com.qingji.app.data.expenseTotalsBy
 import com.qingji.app.ui.components.DonutChart
 import com.qingji.app.ui.theme.C
 import com.qingji.app.ui.theme.categoryColor
@@ -56,32 +57,26 @@ fun HomeScreen(
     onRecognize: () -> Unit,
     onEdit: (Tx) -> Unit
 ) {
-    var period by remember { mutableIntStateOf(2) }
-    val now = remember { System.currentTimeMillis() }
+    var period by rememberSaveable { mutableIntStateOf(2) }
+    val now = rememberLedgerDay()
 
-    val range = remember(period) {
+    val range = remember(period, now) {
         when (period) {
             0 -> TimeUtil.startOfDay(now) to TimeUtil.endOfDay(now)
-            1 -> TimeUtil.startOfWeek(now) to TimeUtil.startOfWeek(now) + 7L * 24 * 3600_000
+            1 -> TimeUtil.startOfWeek(now) to TimeUtil.nextWeekStart(now)
             else -> TimeUtil.startOfMonth(now) to TimeUtil.nextMonthStart(now)
         }
     }
 
-    val txs by produceState(initialValue = emptyList<Tx>(), range) {
+    val loaded by produceState<List<Tx>?>(initialValue = null, range) {
         App.repo.range(range.first, range.second).collect { value = it }
     }
 
-    val expense = txs.filter { !it.income }.sumOf { it.amountCents }
-    val income = txs.filter { it.income }.sumOf { it.amountCents }
-    val count = txs.count { !it.income }
-
-    val byCat = remember(txs) {
-        txs.filter { !it.income }
-            .groupBy { it.category }
-            .mapValues { e -> e.value.sumOf { it.amountCents } }
-            .toList()
-            .sortedByDescending { it.second }
-    }
+    val txs = loaded ?: return
+    val byCat = remember(txs) { txs.expenseTotalsBy { it.category } }
+    val expense = remember(byCat) { byCat.sumOf { it.second } }
+    val income = remember(txs) { txs.sumOf { if (it.income) it.amountCents else 0L } }
+    val count = remember(txs) { txs.count { !it.income } }
 
     val days = remember(txs) {
         txs.groupBy { TimeUtil.dayKey(it.ts) }
@@ -91,8 +86,7 @@ fun HomeScreen(
 
     LazyColumn(
         modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding(),
+            .fillMaxSize(),
         contentPadding = PaddingValues(bottom = 28.dp)
     ) {
         item {
@@ -104,7 +98,7 @@ fun HomeScreen(
         item {
             SummaryCard(byCat, expense)
         }
-        if (!perms.allGood) {
+        if (App.prefs.bubbleOn && !perms.allGood) {
             item {
                 PermissionHint(perms, onOpenSettings)
             }
@@ -144,22 +138,22 @@ private fun Header(
             // 相册里的支付截图：跟悬浮球那条共用同一个识别引擎，只是图从相册来
             Box(
                 Modifier
-                    .size(30.dp)
+                    .size(42.dp)
                     .background(C.surface, CircleShape)
                     .clickable { onRecognize() },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.ImageSearch, "识别支付截图", tint = C.ink, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.ImageSearch, "识别支付截图", tint = C.ink, modifier = Modifier.size(21.dp))
             }
             Spacer(Modifier.width(8.dp))
             Box(
                 Modifier
-                    .size(30.dp)
+                    .size(42.dp)
                     .background(C.surface, CircleShape)
                     .clickable { onAdd() },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Add, "手动记一笔", tint = C.ink, modifier = Modifier.size(17.dp))
+                Icon(Icons.Rounded.Add, "手动记一笔", tint = C.ink, modifier = Modifier.size(23.dp))
             }
         }
         Spacer(Modifier.height(14.dp))
@@ -186,7 +180,7 @@ private fun Header(
             Text("$count 笔", fontSize = 12.sp, color = C.ink3)
             if (income > 0) {
                 Text("   ·   收入 ", fontSize = 12.sp, color = C.ink3)
-                Text("¥" + Fmt.money(income), fontSize = 12.sp, color = C.income)
+                Text(Fmt.money(income), fontSize = 12.sp, color = C.income)
             }
         }
     }
@@ -319,8 +313,8 @@ private fun PermissionHint(perms: PermState, onOpenSettings: () -> Unit) {
 
 @Composable
 private fun DayHeader(list: List<Tx>) {
-    val expense = list.filter { !it.income }.sumOf { it.amountCents }
-    val income = list.filter { it.income }.sumOf { it.amountCents }
+    val expense = list.sumOf { if (it.income) 0L else it.amountCents }
+    val income = list.sumOf { if (it.income) it.amountCents else 0L }
     Row(
         Modifier
             .fillMaxWidth()
@@ -416,10 +410,10 @@ private fun EmptyState() {
             .fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("这里还很干净", fontSize = 14.sp, color = C.ink2)
+        Text("这段时间还没有账单", fontSize = 14.sp, color = C.ink2)
         Spacer(Modifier.height(6.dp))
         Text(
-            "付款完成后点一下屏幕边缘的悬浮球，\n或者点右上角的加号手动记一笔。",
+            "点右上角的加号记一笔，\n也可以从相册选择支付截图。",
             fontSize = 11.5.sp,
             color = C.ink3,
             lineHeight = 18.sp,

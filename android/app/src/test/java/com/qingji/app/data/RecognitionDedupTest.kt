@@ -1,10 +1,9 @@
 package com.qingji.app.data
 
+import com.qingji.app.parse.PayParser
 import com.qingji.app.recognize.ExtractedPayment
 import com.qingji.app.recognize.PaymentKind
 import com.qingji.app.recognize.VisionMapping
-import com.qingji.app.ui.CardDraft
-import com.qingji.app.ui.toDraftSeed
 import com.qingji.app.util.TimeUtil
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -18,6 +17,7 @@ import org.junit.Test
 class RecognitionDedupTest {
     private val boundary = 1_800_000_000_000L
     private val rows = mutableListOf<Tx>()
+    private val learned = mutableListOf<Pair<String, String>>()
     private val repo = Repo(object : TxDao {
         override suspend fun insert(tx: Tx): Long {
             yield()
@@ -30,20 +30,21 @@ class RecognitionDedupTest {
         override suspend fun duplicateCandidates(cents: Long, income: Boolean, start: Long, end: Long) =
             rows.filter { it.amountCents == cents && it.income == income && it.ts in start..end }
 
-        override suspend fun update(tx: Tx) = error("unused")
+        override suspend fun update(tx: Tx): Int {
+            val index = rows.indexOfFirst { it.id == tx.id }
+            if (index < 0) return 0
+            rows[index] = tx
+            return 1
+        }
         override suspend fun deleteById(id: Long) = error("unused")
         override suspend fun clearAll() = error("unused")
-        override fun recent() = error("unused")
         override fun range(from: Long, to: Long) = error("unused")
         override suspend fun allSync() = error("unused")
-        override fun byCategory(from: Long, to: Long) = error("unused")
-        override suspend fun byCategorySync(from: Long, to: Long) = error("unused")
-        override suspend fun sumExpense(from: Long, to: Long) = error("unused")
-    })
+    }) { merchant, category -> learned.add(merchant to category) }
 
     private fun scan(now: Long, paidAt: String? = null, merchant: String = "咖啡店"): Tx {
         val payment = ExtractedPayment(PaymentKind.Expense, 500, merchant, paidAt, "餐饮")
-        return VisionMapping.toRecognized(payment, now)!!.toDraftSeed(now).toTx()
+        return VisionMapping.toRecognized(payment, now)!!.toTxOrNull(now = now)!!
     }
 
     @Test
@@ -61,8 +62,10 @@ class RecognitionDedupTest {
 
     @Test
     fun `悬浮球和相册跨半小时分界按实际间隔查重`() = runBlocking {
-        val card = CardDraft(500, false, "咖 啡店", "餐饮", "微信", 90, boundary - 60_000L)
-        val first = card.toTx()
+        val result = PayParser.Result(500, false, "咖 啡店", "餐饮", "微信", 90)
+        val first = result.toTx(boundary - 60_000L)
+        assertTrue(first.auto)
+        assertEquals("微信", first.source)
         repo.add(first)
         assertEquals(first, repo.findDuplicate(scan(boundary + 60_000L)))
         assertEquals(first, repo.findDuplicate(scan(first.ts + Dedup.FALLBACK_WINDOW_MS)))
@@ -97,6 +100,54 @@ class RecognitionDedupTest {
         assertEquals(listOf(draft), rows)
         assertEquals(listOf(draft), warnings)
         assertTrue(ids.contains(-1L))
+    }
+
+    @Test
+    fun skipDuplicateDoesNotTeachMerchantUntilConfirmed() = runBlocking {
+        val first = scan(boundary)
+        repo.add(first)
+        val changed = first.copy(category = "购物")
+        assertEquals(-1L, repo.add(changed))
+        assertEquals(listOf("咖啡店" to "餐饮"), learned)
+        repo.add(changed, allowDuplicate = true)
+        assertEquals(listOf("咖啡店" to "餐饮", "咖啡店" to "购物"), learned)
+    }
+
+    @Test
+    fun onlyExplicitExpenseCategoriesAreLearned() = runBlocking {
+        val tx = scan(boundary).copy(auto = true)
+        repo.add(tx)
+        repo.add(tx.copy(income = true, category = "退款", auto = false))
+        repo.add(tx.copy(merchant = tx.source), userCategorized = true)
+        repo.update(tx.copy(id = 1234))
+        assertTrue(learned.isEmpty())
+        repo.add(tx.copy(category = "日用"), allowDuplicate = true, userCategorized = true)
+        repo.update(tx.copy(category = "购物"))
+        assertEquals(listOf("咖啡店" to "日用", "咖啡店" to "购物"), learned)
+    }
+
+    @Test
+    fun screenshotOriginsShareIdentityAndKeepSource() {
+        for (date in listOf(null, "2026-11-15", "2026-11-15 08:10:25")) {
+            val payment = ExtractedPayment(PaymentKind.Expense, 600, "咖啡店", date, "餐饮", 100)
+            val result = VisionMapping.toRecognized(payment, boundary)!!
+            val album = result.toTxOrNull(now = boundary)!!
+            val bubble = result.toTxOrNull("微信支付", auto = true, now = boundary)!!
+            assertEquals(500L, album.amountCents)
+            assertEquals("截图", album.source)
+            assertEquals(false, album.auto)
+            assertEquals(album.copy(source = "微信支付", auto = true), bubble)
+        }
+    }
+
+    @Test
+    fun internalTransfersNeverBecomeTransactions() {
+        for (amount in listOf(0L, 500L)) {
+            val payment = ExtractedPayment(PaymentKind.InternalTransfer, amount, null, null, null)
+            val result = VisionMapping.toRecognized(payment, boundary)!!
+            assertNull(result.toTxOrNull())
+            assertNull(result.toTxOrNull("支付宝", auto = true))
+        }
     }
 
     private val fifteenth = VisionMapping.parseTime("2026-11-15 08:10:25")!!

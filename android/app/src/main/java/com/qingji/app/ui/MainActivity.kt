@@ -1,7 +1,7 @@
 package com.qingji.app.ui
 
-import android.content.Intent
 import android.content.ContentResolver
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -25,10 +25,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.DonutLarge
-import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -42,6 +43,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,12 +52,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.IntentCompat
 import androidx.core.os.BundleCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.qingji.app.App
+import com.qingji.app.data.SCREENSHOT_SOURCE
 import com.qingji.app.data.Tx
 import com.qingji.app.service.BubbleService
 import com.qingji.app.ui.theme.C
@@ -63,30 +68,12 @@ import com.qingji.app.update.AppUpdateClient
 import com.qingji.app.util.Perm
 import kotlinx.coroutines.launch
 
-data class DraftSeed(
-    val cents: Long,
-    val merchant: String,
-    val category: String,
-    val income: Boolean = false,
-    val time: Long,
-    /** 识别结果的交易身份，落库时写进 fingerprint，用来查重 */
-    val fingerprint: String = "",
-    /** 用户看过「已经记过了」仍然选择再记一条 */
-    val allowDuplicate: Boolean = false
-) {
-    fun toTx() = Tx(
-        amountCents = cents, merchant = merchant, category = category, income = income,
-        ts = time, fingerprint = fingerprint, source = "截图", auto = false
-    )
-}
-
 private data class DupHit(val tx: Tx, val previous: Tx, val submitted: Boolean = false)
 
 data class PermState(
     val overlay: Boolean,
     val accessibility: Boolean,
-    val notifyListener: Boolean,
-    val notifPermission: Boolean
+    val notifyListener: Boolean
 ) {
     val allGood: Boolean get() = overlay && accessibility
 }
@@ -94,7 +81,7 @@ data class PermState(
 class MainActivity : ComponentActivity() {
 
     private var sharedScreenshot by mutableStateOf<Uri?>(null)
-    private var pendingDraft by mutableStateOf<DraftSeed?>(null)
+    private var pendingDraft by mutableStateOf<EntrySheet?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -104,7 +91,7 @@ class MainActivity : ComponentActivity() {
         } else {
             BundleCompat.getParcelable(savedInstanceState, SHARED_SCREENSHOT, Uri::class.java)
         }
-        pendingDraft = readSeed(intent)
+        if (savedInstanceState == null) pendingDraft = readSeed(intent)
         setContent {
             com.qingji.app.ui.theme.JijiTheme {
                 Root(
@@ -127,26 +114,28 @@ class MainActivity : ComponentActivity() {
         outState.putParcelable(SHARED_SCREENSHOT, sharedScreenshot)
     }
 
-    private fun readSeed(i: Intent): DraftSeed? {
+    private fun readSeed(i: Intent): EntrySheet? {
         if (i.action == Intent.ACTION_SEND) return null
+        if (i.getBooleanExtra(EXTRA_MANUAL, false)) return EntrySheet.Manual
         val cents = i.getLongExtra(EXTRA_DRAFT_CENTS, -1L)
         if (cents <= 0L) return null
         val time = i.getLongExtra(EXTRA_DRAFT_TIME, 0L)
-        return DraftSeed(
-            cents = cents,
+        val tx = Tx(
+            amountCents = cents,
+            source = i.getStringExtra(EXTRA_DRAFT_SOURCE) ?: SCREENSHOT_SOURCE,
+            auto = false,
             merchant = i.getStringExtra(EXTRA_DRAFT_MERCHANT).orEmpty(),
             category = i.getStringExtra(EXTRA_DRAFT_CATEGORY) ?: "其他",
             income = i.getBooleanExtra(EXTRA_DRAFT_INCOME, false),
-            time = time.takeIf { it > 0L } ?: System.currentTimeMillis(),
+            ts = time.takeIf { it > 0L } ?: System.currentTimeMillis(),
             fingerprint = i.getStringExtra(EXTRA_DRAFT_FINGERPRINT).orEmpty()
         )
+        return EntrySheet.Prefilled(tx)
     }
 
     override fun onResume() {
         super.onResume()
-        if (App.prefs.bubbleOn && Perm.hasOverlay(this)) {
-            BubbleService.start(this)
-        }
+        BubbleService.sync(this)
         BubbleService.onSelfForeground(true)
     }
 
@@ -156,6 +145,8 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        const val EXTRA_MANUAL = "manual_entry"
+        const val EXTRA_DRAFT_SOURCE = "draft_source"
         const val EXTRA_DRAFT_CENTS = "draft_cents"
         const val EXTRA_DRAFT_MERCHANT = "draft_merchant"
         const val EXTRA_DRAFT_CATEGORY = "draft_category"
@@ -194,51 +185,45 @@ fun rememberPermState(): PermState {
         PermState(
             overlay = Perm.hasOverlay(ctx),
             accessibility = Perm.hasAccessibility(ctx),
-            notifyListener = Perm.hasNotificationListener(ctx),
-            notifPermission = Perm.hasNotificationPermission(ctx)
+            notifyListener = Perm.hasNotificationListener(ctx)
         )
     }
 }
 
 @Composable
-private fun Root(seed: DraftSeed?, sharedScreenshot: Uri?, onDraftHandled: () -> Unit, onShareHandled: () -> Unit) {
-    var tab by remember { mutableIntStateOf(0) }
+private fun Root(seed: EntrySheet?, sharedScreenshot: Uri?, onDraftHandled: () -> Unit, onShareHandled: () -> Unit) {
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val tabStates = rememberSaveableStateHolder()
     var manualUpdateChecks by rememberSaveable { mutableIntStateOf(0) }
-    var sheet by remember { mutableStateOf<DraftSeed?>(null) }
-    var sheetOpen by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<com.qingji.app.data.Tx?>(null) }
+    var sheet by remember { mutableStateOf<EntrySheet?>(null) }
     var showApps by remember { mutableStateOf(false) }
     var showVisionSettings by remember { mutableStateOf(false) }
-    var recognizing by remember { mutableStateOf(false) }
+    var recognition by remember { mutableStateOf<Uri?>(null) }
+    val recognizing = recognition != null
     var duplicate by remember { mutableStateOf<DupHit?>(null) }
     val perms = rememberPermState()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val openSheet: (DraftSeed?) -> Unit = {
-        editing = null
-        sheet = it
-        sheetOpen = true
-    }
-
-    LaunchedEffect(seed, sheetOpen, duplicate, recognizing) {
-        if (seed != null && !sheetOpen && duplicate == null && !recognizing) {
-            openSheet(seed)
+    LaunchedEffect(seed, sheet, duplicate, recognizing) {
+        if (seed != null && sheet == null && duplicate == null && !recognizing) {
+            sheet = seed
             onDraftHandled()
         }
     }
 
-    val recognizeScreenshot: (Uri) -> Unit = { uri ->
-        recognizing = true
-        scope.launch {
+    recognition?.let { uri ->
+        LaunchedEffect(uri) {
             try {
-                when (val result = intakeScreenshot(ctx, uri)) {
+                val result = intakeScreenshot(ctx, uri)
+                if (recognition != uri) return@LaunchedEffect
+                when (result) {
                     is IntakeResult.Ok -> {
-                        val draft = result.seed
-                        val tx = draft.toTx()
+                        val tx = result.tx
                         val previous = App.repo.findDuplicate(tx)
+                        if (recognition != uri) return@LaunchedEffect
                         if (previous == null) {
-                            openSheet(draft)
+                            sheet = EntrySheet.Prefilled(tx)
                         } else {
                             // 记过了。先不落库，弹窗让用户表态；不管就是「不记录」
                             duplicate = DupHit(tx, previous)
@@ -247,7 +232,7 @@ private fun Root(seed: DraftSeed?, sharedScreenshot: Uri?, onDraftHandled: () ->
                     is IntakeResult.Notice -> toast(ctx, result.message)
                 }
             } finally {
-                recognizing = false
+                if (recognition == uri) recognition = null
             }
         }
     }
@@ -255,10 +240,10 @@ private fun Root(seed: DraftSeed?, sharedScreenshot: Uri?, onDraftHandled: () ->
     val pickScreenshot = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null && !recognizing) recognizeScreenshot(uri)
+        if (uri != null && !recognizing) recognition = uri
     }
 
-    if (sharedScreenshot != null && !showVisionSettings && !sheetOpen && duplicate == null && !recognizing) {
+    if (sharedScreenshot != null && !showVisionSettings && sheet == null && duplicate == null && !recognizing) {
         val visionModel = App.prefs.visionModel
         val hasKey = App.prefs.hasKey(visionModel)
         AlertDialog(
@@ -278,7 +263,7 @@ private fun Root(seed: DraftSeed?, sharedScreenshot: Uri?, onDraftHandled: () ->
                 TextButton(onClick = {
                     if (hasKey) {
                         onShareHandled()
-                        recognizeScreenshot(sharedScreenshot)
+                        recognition = sharedScreenshot
                     } else {
                         showVisionSettings = true
                     }
@@ -309,55 +294,41 @@ private fun Root(seed: DraftSeed?, sharedScreenshot: Uri?, onDraftHandled: () ->
                 JijiBottomBar(tab) { tab = it }
             }
         ) { inner ->
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .padding(inner)
-            ) {
-                when (tab) {
-                    0 -> HomeScreen(
-                        perms = perms,
-                        onOpenSettings = { tab = 2 },
-                        onAdd = { openSheet(null) },
-                        onRecognize = {
-                            pickScreenshot.launch(
-                                androidx.activity.result.PickVisualMediaRequest(
-                                    androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
+            Box(Modifier.fillMaxSize().padding(inner)) {
+                tabStates.SaveableStateProvider(tab) {
+                    when (tab) {
+                        0 -> HomeScreen(
+                            perms = perms,
+                            onOpenSettings = { tab = 2 },
+                            onAdd = { sheet = EntrySheet.Manual },
+                            onRecognize = {
+                                pickScreenshot.launch(
+                                    androidx.activity.result.PickVisualMediaRequest(
+                                        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
+                                    )
                                 )
-                            )
-                        },
-                        onEdit = { tx ->
-                            editing = tx
-                            sheet = null
-                            sheetOpen = true
-                        }
-                    )
-                    1 -> StatsScreen()
-                    else -> SettingsScreen(
-                        perms = perms,
-                        onBack = { tab = 0 },
-                        onManageApps = { showApps = true },
-                        onConfigureVision = { showVisionSettings = true },
-                        onCheckUpdate = if (AppUpdateClient.enabled) ({ manualUpdateChecks++ }) else null
-                    )
+                            },
+                            onEdit = { tx -> sheet = EntrySheet.Edit(tx) }
+                        )
+                        1 -> StatsScreen()
+                        else -> SettingsScreen(
+                            perms = perms,
+                            onManageApps = { showApps = true },
+                            onConfigureVision = { showVisionSettings = true },
+                            onCheckUpdate = if (AppUpdateClient.enabled) ({ manualUpdateChecks++ }) else null
+                        )
+                    }
                 }
             }
         }
 
-        if (recognizing) {
-            RecognizingOverlay()
-        }
+        if (recognizing) RecognizingOverlay { recognition = null }
 
-        if (sheetOpen) {
+        sheet?.let { entry ->
             AddSheet(
-                seed = sheet,
-                edit = editing,
+                entry = entry,
                 onDuplicate = { tx, previous -> duplicate = DupHit(tx, previous, submitted = true) },
-                onDismiss = {
-                    sheetOpen = false
-                    sheet = null
-                    editing = null
-                }
+                onDismiss = { sheet = null }
             )
         }
 
@@ -372,10 +343,7 @@ private fun Root(seed: DraftSeed?, sharedScreenshot: Uri?, onDraftHandled: () ->
                         if (hit.submitted) {
                             scope.launch { App.repo.add(tx, allowDuplicate = true) }
                         } else {
-                            openSheet(DraftSeed(
-                                tx.amountCents, tx.merchant, tx.category, tx.income,
-                                tx.ts, tx.fingerprint, allowDuplicate = true
-                            ))
+                            sheet = EntrySheet.Prefilled(tx, allowDuplicate = true)
                         }
                     }
                 }
@@ -384,28 +352,9 @@ private fun Root(seed: DraftSeed?, sharedScreenshot: Uri?, onDraftHandled: () ->
     }
 }
 
-/**
- * 重复提示卡片，位置和样式都对齐悬浮球那张：贴底、圆角 22、同样的字色和按钮。
- * 唯一区别是倒计时给得宽一点——这里是用户自己点进来的，得留出读字的时间。
- */
 @Composable
 private fun BoxScope.DuplicatePromptCard(hit: DupHit, onSkip: () -> Unit, onKeep: () -> Unit) {
     BackHandler(onBack = onSkip)
-    val total = DUPLICATE_COUNTDOWN_MS
-    var progress by remember { mutableStateOf(1f) }
-    var secondsLeft by remember { mutableIntStateOf((total / 1000L).toInt()) }
-
-    LaunchedEffect(Unit) {
-        var elapsed = 0L
-        while (elapsed < total) {
-            kotlinx.coroutines.delay(16L)
-            elapsed += 16L
-            progress = (1f - elapsed.toFloat() / total).coerceIn(0f, 1f)
-            secondsLeft = ((total - elapsed + 999L) / 1000L).toInt().coerceAtLeast(0)
-        }
-        onSkip()
-    }
-
     Box(Modifier.fillMaxSize().pointerInput(hit) { detectTapGestures { onSkip() } })
     Column(
         Modifier
@@ -420,19 +369,8 @@ private fun BoxScope.DuplicatePromptCard(hit: DupHit, onSkip: () -> Unit, onKeep
             .padding(16.dp)
     ) {
         DuplicateBody(
-            draft = CardDraft(
-                cents = hit.tx.amountCents,
-                income = hit.tx.income,
-                merchant = hit.tx.merchant,
-                category = hit.tx.category,
-                source = hit.tx.source,
-                confidence = 92,
-                time = hit.tx.ts,
-                fingerprint = hit.tx.fingerprint
-            ),
+            draft = hit.tx,
             previous = hit.previous,
-            secondsLeft = secondsLeft,
-            progress = progress,
             onSkip = onSkip,
             onForce = onKeep
         )
@@ -440,22 +378,22 @@ private fun BoxScope.DuplicatePromptCard(hit: DupHit, onSkip: () -> Unit, onKeep
 }
 
 @Composable
-private fun RecognizingOverlay() {
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(androidx.compose.ui.graphics.Color(0x33000000)),
-        contentAlignment = Alignment.Center
+private fun RecognizingOverlay(onCancel: () -> Unit) {
+    Dialog(
+        onDismissRequest = onCancel,
+        properties = DialogProperties(dismissOnClickOutside = false)
     ) {
         Column(
             Modifier
-                .background(C.surface, androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
-                .padding(horizontal = 22.dp, vertical = 18.dp),
+                .background(C.surface, RoundedCornerShape(20.dp))
+                .padding(horizontal = 32.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("正在识别截图", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = C.ink)
+            CircularProgressIndicator(Modifier.size(28.dp), color = C.accent, strokeWidth = 3.dp)
+            Spacer(Modifier.height(14.dp))
+            Text("正在识别截图", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = C.ink)
             Spacer(Modifier.height(4.dp))
-            Text("通常 2–5 秒", fontSize = 11.sp, color = C.ink3)
+            TextButton(onClick = onCancel) { Text("取消识别") }
         }
     }
 }
@@ -467,7 +405,7 @@ private fun toast(ctx: android.content.Context, message: String) {
 @Composable
 private fun JijiBottomBar(selected: Int, onSelect: (Int) -> Unit) {
     val items = listOf(
-        Triple("账本", Icons.Rounded.ReceiptLong, 0),
+        Triple("账本", Icons.AutoMirrored.Rounded.ReceiptLong, 0),
         Triple("统计", Icons.Rounded.DonutLarge, 1),
         Triple("设置", Icons.Rounded.Tune, 2)
     )
