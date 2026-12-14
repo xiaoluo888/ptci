@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -29,98 +28,76 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qingji.app.App
+import com.qingji.app.data.StatsPeriod
 import com.qingji.app.data.Tx
+import com.qingji.app.data.expenseTotalsBy
 import com.qingji.app.ui.components.TrendBars
 import com.qingji.app.ui.theme.C
 import com.qingji.app.ui.theme.categoryColor
 import com.qingji.app.ui.theme.tabular
 import com.qingji.app.util.Fmt
 import com.qingji.app.util.TimeUtil
-
-private const val DAY_MS = 24 * 3600_000L
+import java.time.format.DateTimeFormatter
 
 @Composable
 fun StatsScreen() {
-    val now = remember { System.currentTimeMillis() }
-    val from = remember(now) { TimeUtil.startOfDay(now) - 29 * DAY_MS }
-    val to = remember(now) { TimeUtil.endOfDay(now) }
-
-    val txs by produceState(initialValue = emptyList<Tx>(), from, to) {
-        App.repo.range(from, to).collect { value = it }
+    val day = rememberLedgerDay()
+    val period = remember(day) { StatsPeriod(TimeUtil.dateOf(day)) }
+    val loaded by produceState<List<Tx>?>(initialValue = null, period) {
+        App.repo.range(period.from, period.to).collect { value = it }
     }
 
-    val daily = remember(txs) {
-        val start = TimeUtil.startOfDay(now)
-        (0 until 30).map { i ->
-            val d = start - (29 - i) * DAY_MS
-            txs.filter { it.ts in d until (d + DAY_MS) && !it.income }
-                .sumOf { it.amountCents }.toFloat()
-        }
-    }
-
-    val monthFrom = remember(now) { TimeUtil.startOfMonth(now) }
-    val monthTxs = remember(txs, monthFrom) { txs.filter { it.ts >= monthFrom && !it.income } }
-    val monthTotal = monthTxs.sumOf { it.amountCents }.coerceAtLeast(1L)
-
-    val byCat = remember(monthTxs) {
-        monthTxs.groupBy { it.category }
-            .mapValues { e -> e.value.sumOf { it.amountCents } }
-            .toList()
-            .sortedByDescending { it.second }
-    }
-
+    val txs = loaded ?: return
+    val daily = remember(txs, period) { period.dailyExpenses(txs) }
+    val hasTrend = daily.any { it > 0f }
+    val monthTxs = remember(txs, period) { period.monthExpenses(txs) }
+    val byCat = remember(monthTxs) { monthTxs.expenseTotalsBy { it.category } }
+    val monthTotal = byCat.sumOf { it.second }.coerceAtLeast(1L)
     val byMerchant = remember(monthTxs) {
-        monthTxs.filter { it.merchant.isNotBlank() }
-            .groupBy { it.merchant }
-            .mapValues { e -> e.value.sumOf { it.amountCents } }
-            .toList()
-            .sortedByDescending { it.second }
-            .take(5)
+        monthTxs.expenseTotalsBy { it.merchant }.filter { it.first.isNotBlank() }.take(5)
     }
-
-    val avg = if (daily.isNotEmpty()) daily.average().toLong() else 0L
 
     Column(
         Modifier
             .fillMaxSize()
-            .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(bottom = 28.dp)
     ) {
         Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp)) {
             Text("统计", fontSize = 22.sp, fontWeight = FontWeight.Medium, color = C.ink)
             Spacer(Modifier.height(4.dp))
-            Text("近 30 天日均 " + Fmt.compact(avg) + " 元", fontSize = 12.sp, color = C.ink3)
+            Text(
+                when {
+                    byCat.isNotEmpty() -> "本月支出 ${Fmt.money(monthTotal)} 元"
+                    hasTrend -> "本月还没有支出"
+                    else -> "支出趋势与分类"
+                },
+                fontSize = 12.sp, color = C.ink3
+            )
         }
 
         Card(Modifier.padding(top = 16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("最近 30 天", fontSize = 12.sp, color = C.ink3, modifier = Modifier.weight(1f))
-                Text(
-                    "日均 " + Fmt.compact(avg),
-                    fontSize = 12.sp,
-                    color = C.accent
-                )
-            }
-            Spacer(Modifier.height(14.dp))
-            TrendBars(
-                values = daily,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(96.dp)
-            )
-            Spacer(Modifier.height(8.dp))
-            Row {
-                Text("30 天前", fontSize = 10.sp, color = C.ink3, modifier = Modifier.weight(1f))
-                Text("今天", fontSize = 10.sp, color = C.ink3)
+            if (!hasTrend) {
+                Text("近 30 天暂无支出", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = C.ink)
+                Spacer(Modifier.height(6.dp))
+                Text("记下支出后，这里会显示每日趋势和日均金额。", fontSize = 12.sp, color = C.ink3)
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("近 30 天支出", fontSize = 12.sp, color = C.ink3, modifier = Modifier.weight(1f))
+                    Text("日均 " + Fmt.compact(daily.average().toLong()), fontSize = 12.sp, color = C.accent)
+                }
+                Spacer(Modifier.height(14.dp))
+                TrendBars(values = daily, modifier = Modifier.fillMaxWidth().height(96.dp))
+                Spacer(Modifier.height(8.dp))
+                Row {
+                    val start = period.trendStart.format(DateTimeFormatter.ofPattern("M月d日"))
+                    Text(start, fontSize = 10.sp, color = C.ink3, modifier = Modifier.weight(1f))
+                    Text("今天", fontSize = 10.sp, color = C.ink3)
+                }
             }
         }
 
-        if (byCat.isEmpty()) {
-            Card(Modifier.padding(top = 12.dp)) {
-                Text("本月还没有支出记录", fontSize = 13.sp, color = C.ink3)
-            }
-        } else {
+        if (byCat.isNotEmpty()) {
             Card(Modifier.padding(top = 12.dp)) {
                 Text("本月分类", fontSize = 12.sp, color = C.ink3)
                 Spacer(Modifier.height(14.dp))

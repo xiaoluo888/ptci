@@ -2,7 +2,6 @@ package com.qingji.app.ui
 
 import android.content.Context
 import android.content.Intent
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -12,27 +11,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -42,7 +31,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,35 +40,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
-import com.qingji.app.BuildConfig
 import com.qingji.app.App
-import com.qingji.app.recognize.BuiltinModel
-import com.qingji.app.recognize.CustomProvider
-import com.qingji.app.recognize.VisionModel
-import com.qingji.app.recognize.VisionProvider
+import com.qingji.app.BuildConfig
 import com.qingji.app.service.BubbleService
 import com.qingji.app.ui.theme.C
 import com.qingji.app.util.Perm
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.UUID
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsScreen(
     perms: PermState,
-    onBack: () -> Unit,
     onManageApps: () -> Unit,
     onConfigureVision: () -> Unit,
     onCheckUpdate: (() -> Unit)? = null
@@ -91,8 +70,6 @@ fun SettingsScreen(
     var bubbleOn by remember { mutableStateOf(App.prefs.bubbleOn) }
     var onlyPay by remember { mutableStateOf(App.prefs.onlyPayApps) }
     var notifyOn by remember { mutableStateOf(App.prefs.notifyOn) }
-    var size by remember { mutableFloatStateOf(App.prefs.ballSizeDp.toFloat()) }
-    var alpha by remember { mutableFloatStateOf(App.prefs.ballAlpha.toFloat()) }
     var countdown by remember { mutableFloatStateOf(App.prefs.countdownMs.toFloat().coerceIn(1000f, 10000f)) }
     var confirmClear by remember { mutableStateOf(false) }
 
@@ -102,18 +79,17 @@ fun SettingsScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(bottom = 28.dp)
     ) {
         Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp)) {
             Text("设置", fontSize = 22.sp, fontWeight = FontWeight.Medium, color = C.ink)
             Spacer(Modifier.height(4.dp))
-            Text("全部数据只存在这台手机上", fontSize = 12.sp, color = C.ink3)
+            Text("账本保存在本机，截图识别由你选择的模型服务商提供。", fontSize = 12.sp, color = C.ink3)
         }
 
         SectionTitle("识别")
-        Card {
+        SettingsCard {
             SwitchRow(
                 "悬浮球截图识别",
                 "点球时优先识别截图，关闭后改用读屏文字",
@@ -122,7 +98,7 @@ fun SettingsScreen(
                 visionOn = enabled
                 App.prefs.visionOn = enabled
             }
-            Divider()
+            SettingsDivider()
             val keyStatus = if (App.prefs.hasKey(model)) "" else " · 未填写 API Key"
             LinkRow(
                 title = "识别模型",
@@ -133,13 +109,13 @@ fun SettingsScreen(
         }
 
         SectionTitle("权限")
-        Card {
+        SettingsCard {
             PermRow(
                 title = "悬浮窗",
-                desc = if (perms.overlay) "已开启，可以把球放到别的应用上面" else "必须开启，否则悬浮球显示不出来",
+                desc = if (perms.overlay) "允许显示悬浮球，部分支付页面可能会临时隐藏它" else "点这里允许轻记显示悬浮球",
                 ok = perms.overlay
             ) { Perm.openOverlaySettings(ctx) }
-            Divider()
+            SettingsDivider()
             PermRow(
                 title = "无障碍服务",
                 desc = if (perms.accessibility) {
@@ -150,89 +126,63 @@ fun SettingsScreen(
                 ok = perms.accessibility,
                 optional = true
             ) { Perm.openAccessibilitySettings(ctx) }
-            Divider()
+            SettingsDivider()
             PermRow(
                 title = "通知使用权",
-                desc = if (perms.notifyListener) "已开启，银行卡与外卖支付自动入账" else "可选，用来抓银行卡和外卖的支付通知",
+                desc = if (perms.notifyListener) "已授权，可在下方设置是否读取支付通知" else "可选，授权后才能识别支付通知",
                 ok = perms.notifyListener,
                 optional = true
             ) { Perm.openNotificationListenerSettings(ctx) }
         }
 
         SectionTitle("悬浮球")
-        Card {
-            SwitchRow("显示悬浮球", "关掉后只能靠通知或手动记账", bubbleOn) { v ->
-                bubbleOn = v
-                App.prefs.bubbleOn = v
-                if (v) BubbleService.start(ctx) else BubbleService.stop(ctx)
+        SettingsCard {
+            SwitchRow(
+                "显示悬浮球", "关闭后仍可分享截图或手动记账", bubbleOn,
+                pending = bubbleOn && !perms.overlay,
+                onAuthorize = { Perm.openOverlaySettings(ctx) }
+            ) { enabled ->
+                bubbleOn = enabled
+                App.prefs.bubbleOn = enabled
+                BubbleService.sync(ctx)
+                if (enabled && !perms.overlay) Perm.openOverlaySettings(ctx)
             }
-            Divider()
-            SwitchRow("只在清单里的应用出现", "关掉就所有界面都显示球", onlyPay) { v ->
+            SettingsDivider()
+            SwitchRow("只在清单里的应用出现", "关闭后也会在清单外的应用中显示", onlyPay) { v ->
                 onlyPay = v
                 App.prefs.onlyPayApps = v
-                BubbleService.start(ctx)
+                BubbleService.refresh()
             }
             if (onlyPay) {
-                Divider()
+                SettingsDivider()
                 LinkRow(
                     title = "管理应用列表",
                     desc = "已选 ${App.prefs.watchedPackages.size} 个应用，球只在它们里出现",
                     onClick = onManageApps
                 )
             }
-            Divider()
-            Column(Modifier.padding(vertical = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("大小", fontSize = 13.5.sp, color = C.ink, modifier = Modifier.weight(1f))
-                    Text("${size.roundToInt()} dp", fontSize = 12.sp, color = C.ink3)
-                }
-                Slider(
-                    value = size,
-                    onValueChange = { size = it },
-                    onValueChangeFinished = {
-                        App.prefs.ballSizeDp = size.roundToInt()
-                        BubbleService.stop(ctx)
-                        BubbleService.start(ctx)
-                    },
-                    valueRange = 42f..72f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = C.accent,
-                        activeTrackColor = C.accent,
-                        inactiveTrackColor = C.lineSoft
-                    )
-                )
+            SettingsDivider()
+            BubbleSlider("大小", App.prefs.ballSizeDp, " dp", 42f..72f) {
+                App.prefs.ballSizeDp = it
             }
-            Divider()
-            Column(Modifier.padding(vertical = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("透明度", fontSize = 13.5.sp, color = C.ink, modifier = Modifier.weight(1f))
-                    Text("${alpha.roundToInt()}%", fontSize = 12.sp, color = C.ink3)
-                }
-                Slider(
-                    value = alpha,
-                    onValueChange = { alpha = it },
-                    onValueChangeFinished = {
-                        App.prefs.ballAlpha = alpha.roundToInt()
-                        BubbleService.stop(ctx)
-                        BubbleService.start(ctx)
-                    },
-                    valueRange = 30f..100f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = C.accent,
-                        activeTrackColor = C.accent,
-                        inactiveTrackColor = C.lineSoft
-                    )
-                )
+            SettingsDivider()
+            BubbleSlider("透明度", App.prefs.ballAlpha, "%", 30f..100f) {
+                App.prefs.ballAlpha = it
             }
         }
 
         SectionTitle("自动记账")
-        Card {
-            SwitchRow("读取支付通知", "不点悬浮球也能自动记一笔", notifyOn) { v ->
+        SettingsCard {
+            SwitchRow(
+                "读取支付通知", "识别应用清单里的支付通知", notifyOn,
+                pending = notifyOn && !perms.notifyListener,
+                onAuthorize = { Perm.openNotificationListenerSettings(ctx) }
+            ) { v ->
                 notifyOn = v
                 App.prefs.notifyOn = v
+                if (v && !perms.notifyListener) Perm.openNotificationListenerSettings(ctx)
             }
-            Divider()
+            SettingsDivider()
             Column(Modifier.padding(vertical = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("确认倒计时", fontSize = 13.5.sp, color = C.ink, modifier = Modifier.weight(1f))
@@ -268,7 +218,7 @@ fun SettingsScreen(
         }
 
         SectionTitle("数据")
-        Card {
+        SettingsCard {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -279,7 +229,7 @@ fun SettingsScreen(
                 Text("导出 CSV", fontSize = 13.5.sp, color = C.ink, modifier = Modifier.weight(1f))
                 Icon(Icons.Rounded.ChevronRight, null, tint = C.ink3, modifier = Modifier.size(16.dp))
             }
-            Divider()
+            SettingsDivider()
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -292,13 +242,13 @@ fun SettingsScreen(
         }
 
         SectionTitle("关于")
-        Card {
+        SettingsCard {
             Row(Modifier.padding(vertical = 6.dp)) {
                 Text("版本", fontSize = 13.sp, color = C.ink2, modifier = Modifier.weight(1f))
                 Text(BuildConfig.VERSION_NAME, fontSize = 13.sp, color = C.ink3)
             }
             if (onCheckUpdate != null) {
-                Divider()
+                SettingsDivider()
                 LinkRow("检查更新", "查看 GitHub 上的安卓正式版", onCheckUpdate)
             }
             Spacer(Modifier.height(6.dp))
@@ -330,376 +280,8 @@ fun SettingsScreen(
     }
 }
 
-/** 服务商下拉里的一项：内置服务商，或用户自己加的供应商 */
-private data class SupplierOption(
-    val key: String,
-    val title: String,
-    val models: List<VisionModel>,
-    val custom: CustomProvider?
-)
-
 @Composable
-internal fun VisionSettingsScreen(onClose: () -> Unit) {
-    val prefs = App.prefs
-    val initial = remember { prefs.visionModel }
-    var customs by remember { mutableStateOf(prefs.customProviders) }
-    var selection by remember { mutableStateOf(initial) }
-    val keyEdits = remember { mutableStateMapOf<String, String>() }
-    var adding by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<CustomProvider?>(null) }
-    var deleting by remember { mutableStateOf<CustomProvider?>(null) }
-
-    val suppliers = remember(customs) {
-        buildList {
-            VisionProvider.entries.forEach { p ->
-                add(
-                    SupplierOption(
-                        key = p.key,
-                        title = p.title,
-                        models = BuiltinModel.byProvider(p).map { VisionModel.Builtin(it) },
-                        custom = null
-                    )
-                )
-            }
-            customs.forEach { c ->
-                val target = VisionModel.Custom(c)
-                add(SupplierOption(target.supplierKey, c.name, listOf(target), c))
-            }
-        }
-    }
-    val model = selection
-    val supplier = suppliers.firstOrNull { it.key == model?.supplierKey }
-    // 内置的强制思考模型要用户确认一次才允许保存；自定义的思考由服务端决定，不用管
-    val needsThinking = model is VisionModel.Builtin && model.thinking
-    var thinkingAllowed by remember(model) { mutableStateOf(model == initial) }
-
-    BackHandler(onBack = onClose)
-
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(C.paper)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
-    ) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
-            TextButton(onClick = onClose, modifier = Modifier.align(Alignment.CenterStart)) {
-                Text("取消")
-            }
-            Text(
-                "识别模型",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Medium,
-                color = C.ink,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.align(Alignment.Center).padding(horizontal = 72.dp)
-            )
-            TextButton(
-                onClick = {
-                    prefs.saveVisionSettings(customs, model, keyEdits)
-                    onClose()
-                },
-                enabled = !needsThinking || thinkingAllowed,
-                modifier = Modifier.align(Alignment.CenterEnd)
-            ) {
-                Text("保存")
-            }
-        }
-
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) content@{
-            SectionTitle("识别服务")
-            Card {
-                VisionChoiceRow("服务商", suppliers, supplier, { it.title }) {
-                    if (it != supplier) selection = it.models.first()
-                }
-                if (supplier != null) {
-                    Divider()
-                    VisionChoiceRow("模型", supplier.models, model, { it.title }) {
-                        selection = it
-                    }
-                }
-                Divider()
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable { adding = true }
-                        .heightIn(min = 50.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("添加自定义供应商", fontSize = 14.sp, color = C.accent)
-                }
-            }
-
-            if (supplier == null || model == null) {
-                Text("未选择服务商，截图不会发送。", Modifier.padding(20.dp), color = C.ink2, fontSize = 13.sp)
-                return@content
-            }
-            if (supplier.custom != null) {
-                SectionTitle("这个供应商")
-                Card {
-                    LinkRow(
-                        "编辑「${supplier.custom.name}」",
-                        "${supplier.custom.baseUrl} · ${supplier.custom.model}"
-                    ) { editing = supplier.custom }
-                    Divider()
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable { deleting = supplier.custom }
-                            .padding(vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("删除这个供应商", fontSize = 13.5.sp, color = C.warn)
-                    }
-                }
-            }
-
-            val apiKey = keyEdits[supplier.key]
-            val removeKey = apiKey == ""
-            val hasKey = prefs.hasKey(model)
-            SectionTitle("${supplier.title} API Key")
-            Card {
-                OutlinedTextField(
-                    value = apiKey.orEmpty(),
-                    onValueChange = {
-                        if (it.isBlank()) keyEdits.remove(supplier.key) else keyEdits[supplier.key] = it
-                    },
-                    enabled = !removeKey,
-                    singleLine = true,
-                    placeholder = {
-                        Text(
-                            when {
-                                removeKey -> "保存后清除"
-                                hasKey -> "已保存，输入可替换"
-                                else -> "输入 API Key"
-                            },
-                            color = C.ink2
-                        )
-                    },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
-                )
-                if (hasKey && apiKey.isNullOrBlank()) {
-                    TextButton(
-                        onClick = {
-                            if (removeKey) keyEdits.remove(supplier.key) else keyEdits[supplier.key] = ""
-                        },
-                        modifier = Modifier.align(Alignment.End)
-                    ) {
-                        Text(
-                            if (removeKey) "撤销清除" else "清除已保存的 Key",
-                            color = if (removeKey) C.accent else C.warn
-                        )
-                    }
-                }
-            }
-
-            if (needsThinking) {
-                SectionTitle("思考模式")
-                Card {
-                    SwitchRow("开启思考", "GLM-5.4 需要开启思考才能识别账单", thinkingAllowed) {
-                        thinkingAllowed = it
-                    }
-                }
-            }
-
-            Text(
-                if (supplier.custom != null) {
-                    "Key 只保存在本机。识别时，付款截图会发到${supplier.custom.baseUrl}。\n" +
-                        "自定义供应商只发 OpenAI 公共字段，不带任何厂商私有参数，思考由模型自己在服务端决定。"
-                } else {
-                    "Key 只保存在本机。识别时，付款截图会发给${supplier.title}。"
-                },
-                modifier = Modifier.padding(start = 24.dp, top = 12.dp, end = 24.dp),
-                fontSize = 12.sp,
-                color = C.ink2,
-                lineHeight = 18.sp
-            )
-        }
-    }
-
-    if (adding || editing != null) {
-        CustomProviderDialog(
-            initial = editing,
-            onDismiss = {
-                adding = false
-                editing = null
-            },
-            onSave = { provider ->
-                val target = VisionModel.Custom(provider)
-                if (editing?.sameOrigin(provider) != true) keyEdits.remove(target.supplierKey)
-                customs = if (adding) customs + provider else customs.map {
-                    if (it.id == provider.id) provider else it
-                }
-                selection = target
-                adding = false
-                editing = null
-            }
-        )
-    }
-
-    deleting?.let { victim ->
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            confirmButton = {
-                TextButton(onClick = {
-                    customs = customs.filterNot { it.id == victim.id }
-                    keyEdits.remove(VisionModel.Custom(victim).supplierKey)
-                    selection = null
-                    deleting = null
-                }) { Text("删除", color = C.warn) }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleting = null }) { Text("算了", color = C.ink2) }
-            },
-            title = { Text("删除「${victim.name}」？", fontSize = 16.sp) },
-            text = {
-                Text(
-                    "保存后会一起删除配置和 API Key。未重新选择服务商前，截图识别会暂停。",
-                    fontSize = 13.sp,
-                    color = C.ink2
-                )
-            },
-            containerColor = C.surface
-        )
-    }
-}
-
-/** 添加/编辑自定义供应商。一个供应商只带一个模型，够用且不用做嵌套管理。 */
-@Composable
-private fun CustomProviderDialog(
-    initial: CustomProvider?,
-    onDismiss: () -> Unit,
-    onSave: (CustomProvider) -> Unit
-) {
-    var name by remember { mutableStateOf(initial?.name.orEmpty()) }
-    var url by remember { mutableStateOf(initial?.baseUrl.orEmpty()) }
-    var model by remember { mutableStateOf(initial?.model.orEmpty()) }
-    var thinking by remember { mutableStateOf(initial?.thinking ?: true) }
-    val provider = CustomProvider(
-        id = remember { initial?.id ?: UUID.randomUUID().toString() },
-        name = name.trim(),
-        baseUrl = url.trim(),
-        model = model.trim(),
-        thinking = thinking
-    )
-    val invalidUrl = url.isNotBlank() && provider.endpoint.isEmpty()
-    val changedOrigin = initial != null && !initial.sameOrigin(provider)
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "添加供应商" else "编辑供应商", fontSize = 16.sp) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                DialogField("名称", name, "比如「第三方」") { name = it }
-                DialogField("接口地址", url, "https://api.example.com/v1", KeyboardType.Uri) { url = it }
-                if (invalidUrl) {
-                    Text("请填写有效的 HTTPS 地址，不要带账号、查询参数或片段。", fontSize = 12.sp, color = C.warn)
-                } else if (changedOrigin && url.isNotBlank()) {
-                    Text("域名或端口已变更，原 API Key 会清除，请重新填写。", fontSize = 12.sp, color = C.warn)
-                }
-                DialogField("模型名", model, "gpt-6.2-sol") { model = it }
-                SwitchRow("会思考的模型", "多给 token、多等一会儿", thinking) { thinking = it }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "只支持 HTTPS 的 OpenAI 兼容接口。地址填到 /v1 就行，轻记自己补 /chat/completions。",
-                    fontSize = 11.sp,
-                    color = C.ink3,
-                    lineHeight = 16.sp
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onSave(provider) },
-                enabled = CustomProvider.isValid(name, url, model)
-            ) { Text("确定") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消", color = C.ink2) }
-        },
-        containerColor = C.surface
-    )
-}
-
-@Composable
-private fun DialogField(
-    label: String,
-    value: String,
-    placeholder: String,
-    keyboardType: KeyboardType = KeyboardType.Text,
-    onChange: (String) -> Unit
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        singleLine = true,
-        label = { Text(label, fontSize = 12.sp) },
-        placeholder = { Text(placeholder, fontSize = 13.sp, color = C.ink3) },
-        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-    )
-}
-
-@Composable
-private fun <T : Any> VisionChoiceRow(
-    title: String,
-    options: List<T>,
-    selected: T?,
-    label: (T) -> String,
-    onSelect: (T) -> Unit
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val selectable = options.size > 1
-    Box(Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(if (selectable) Modifier.clickable { expanded = true } else Modifier)
-                .heightIn(min = 50.dp)
-                .padding(vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(title, fontSize = 14.sp, color = C.ink)
-            Spacer(Modifier.width(12.dp))
-            Text(
-                selected?.let(label) ?: "请选择服务商",
-                modifier = Modifier.weight(1f),
-                fontSize = 14.sp,
-                color = if (selectable) C.accent else C.ink2,
-                textAlign = TextAlign.End
-            )
-            if (selectable) {
-                Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, tint = C.accent)
-            }
-        }
-        if (selectable) {
-            DropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false },
-                modifier = Modifier.align(Alignment.TopEnd).background(C.surface)
-            ) {
-                options.forEach { option ->
-                    DropdownMenuItem(
-                        text = { Text(label(option)) },
-                        trailingIcon = if (option == selected) {
-                            { Icon(Icons.Rounded.Check, contentDescription = "已选", tint = C.accent) }
-                        } else null,
-                        onClick = {
-                            onSelect(option)
-                            expanded = false
-                        }
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SectionTitle(text: String) {
+internal fun SectionTitle(text: String) {
     Text(
         text,
         fontSize = 11.5.sp,
@@ -709,7 +291,7 @@ private fun SectionTitle(text: String) {
 }
 
 @Composable
-private fun Card(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+internal fun SettingsCard(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     Column(
         Modifier
             .padding(horizontal = 20.dp)
@@ -721,13 +303,44 @@ private fun Card(content: @Composable androidx.compose.foundation.layout.ColumnS
 }
 
 @Composable
-private fun Divider() {
+internal fun SettingsDivider() {
     Box(
         Modifier
             .fillMaxWidth()
             .height(0.5.dp)
             .background(C.lineSoft)
     )
+}
+
+@Composable
+private fun BubbleSlider(
+    title: String,
+    initial: Int,
+    unit: String,
+    range: ClosedFloatingPointRange<Float>,
+    save: (Int) -> Unit
+) {
+    var value by remember { mutableFloatStateOf(initial.toFloat()) }
+    Column(Modifier.padding(vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, fontSize = 13.5.sp, color = C.ink, modifier = Modifier.weight(1f))
+            Text("${value.roundToInt()}$unit", fontSize = 12.sp, color = C.ink3)
+        }
+        Slider(
+            value = value,
+            onValueChange = { value = it },
+            onValueChangeFinished = {
+                save(value.roundToInt())
+                BubbleService.refresh()
+            },
+            valueRange = range,
+            colors = SliderDefaults.colors(
+                thumbColor = C.accent,
+                activeTrackColor = C.accent,
+                inactiveTrackColor = C.lineSoft
+            )
+        )
+    }
 }
 
 @Composable
@@ -756,7 +369,7 @@ private fun PermRow(
                 Text(title, fontSize = 13.5.sp, color = C.ink)
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    if (ok) "已开启" else if (optional) "未开启" else "未开启",
+                    if (ok) "已开启" else "未开启",
                     fontSize = 10.5.sp,
                     color = if (ok) C.income else C.ink3
                 )
@@ -769,7 +382,7 @@ private fun PermRow(
 }
 
 @Composable
-private fun LinkRow(title: String, desc: String, onClick: () -> Unit) {
+internal fun LinkRow(title: String, desc: String, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -793,17 +406,29 @@ private fun LinkRow(title: String, desc: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SwitchRow(title: String, desc: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(
+    title: String,
+    desc: String,
+    checked: Boolean,
+    pending: Boolean = false,
+    onAuthorize: () -> Unit = {},
+    onChange: (Boolean) -> Unit
+) {
     Row(
         Modifier
             .fillMaxWidth()
+            .then(if (pending) Modifier.clickable(onClick = onAuthorize) else Modifier)
             .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 13.5.sp, color = C.ink)
             Spacer(Modifier.height(2.dp))
-            Text(desc, fontSize = 11.sp, color = C.ink3)
+            if (pending) {
+                Text("待授权 · 点这里去开启", fontSize = 12.sp, color = C.warn)
+            } else {
+                Text(desc, fontSize = 11.sp, color = C.ink3)
+            }
         }
         Spacer(Modifier.width(10.dp))
         Switch(
@@ -811,8 +436,8 @@ private fun SwitchRow(title: String, desc: String, checked: Boolean, onChange: (
             onCheckedChange = onChange,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
-                checkedTrackColor = C.accent,
-                checkedBorderColor = C.accent,
+                checkedTrackColor = if (pending) C.ink3 else C.accent,
+                checkedBorderColor = if (pending) C.ink3 else C.accent,
                 uncheckedThumbColor = Color.White,
                 uncheckedTrackColor = C.line,
                 uncheckedBorderColor = C.line

@@ -156,8 +156,6 @@ sealed class VisionModel {
     companion object {
         val default: VisionModel = Builtin(BuiltinModel.default)
 
-        fun builtin(model: BuiltinModel): VisionModel = Builtin(model)
-
         fun of(key: String?, customs: List<CustomProvider> = emptyList()): VisionModel? {
             val selected = key?.trim() ?: return default
             if (selected.startsWith(CUSTOM_PREFIX)) {

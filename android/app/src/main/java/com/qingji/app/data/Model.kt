@@ -20,9 +20,3 @@ data class Tx(
     val fingerprint: String = "",
     val auto: Boolean = true
 )
-
-data class CategorySum(
-    val category: String,
-    val total: Long,
-    val count: Int
-)

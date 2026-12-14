@@ -19,6 +19,22 @@ class PayParserTest {
     // ------------------------------------------------------------ 该认出来的
 
     @Test
+    fun paymentKeepsSourceAndCategoryWithoutLearnedRules() {
+        val payment = parse("付款成功", "¥28.00", "收款方", "瑞幸咖啡(国贸店)")!!
+        assertEquals("支付宝", payment.source)
+        assertEquals("餐饮", payment.category)
+        assertFalse(payment.income)
+        assertTrue(payment.canAutoSave)
+    }
+
+    @Test
+    fun automaticSavingRequiresAtLeast55Confidence() {
+        val result = PayParser.Result(500, false, "咖啡店", "餐饮", "微信支付", 54)
+        assertFalse(result.canAutoSave)
+        assertTrue(result.copy(confidence = 55).canAutoSave)
+    }
+
+    @Test
     fun alipaySuccessPage() {
         val r = parse(
             "付款成功",

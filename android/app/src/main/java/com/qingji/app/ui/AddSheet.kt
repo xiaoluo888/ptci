@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,32 +58,45 @@ import kotlinx.coroutines.launch
 
 private val AMOUNT_RE = Regex("^\\d{0,7}(\\.\\d{0,2})?$")
 
+internal sealed interface EntrySheet {
+    val original: Tx?
+    data object Manual : EntrySheet { override val original: Tx? = null }
+    class Prefilled(override val original: Tx, val allowDuplicate: Boolean = false) : EntrySheet
+    class Edit(override val original: Tx) : EntrySheet
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDuplicate: (Tx, Tx) -> Unit, onDismiss: () -> Unit) {
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+internal fun AddSheet(entry: EntrySheet, onDuplicate: (Tx, Tx) -> Unit, onDismiss: () -> Unit) {
+    val original = entry.original
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
 
-    val seedCents = edit?.amountCents ?: seed?.cents
+    var confirmDelete by remember { mutableStateOf(false) }
+    val state = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { !saving }
+    )
+
+    val seedCents = original?.amountCents
     var amount by remember {
         mutableStateOf(seedCents?.let { String.format(java.util.Locale.CHINA, "%.2f", it / 100.0) } ?: "")
     }
-    var merchant by remember { mutableStateOf(edit?.merchant ?: seed?.merchant.orEmpty()) }
-    var income by remember { mutableStateOf(edit?.income ?: seed?.income ?: false) }
+    var merchant by remember { mutableStateOf(original?.merchant.orEmpty()) }
+    var income by remember { mutableStateOf(original?.income ?: false) }
     var category by remember {
-        mutableStateOf(edit?.category ?: seed?.category ?: if (income) "其他" else "餐饮")
+        mutableStateOf(original?.category ?: if (income) "其他" else "餐饮")
     }
     // 记账日期。默认今天；编辑时沿用原来那笔的日期。
     // 只改日期，钟点在保存时沿用原记录（新增时用当前时间）。
-    var dateTs by remember { mutableStateOf(edit?.ts ?: seed?.time ?: System.currentTimeMillis()) }
+    var dateTs by remember { mutableStateOf(original?.ts ?: System.currentTimeMillis()) }
     var showDatePicker by remember { mutableStateOf(false) }
 
     val cents = Fmt.parseYuan(amount) ?: 0L
     val canSave = cents > 0 && !saving
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!saving) onDismiss() },
         sheetState = state,
         containerColor = C.surface,
         dragHandle = null
@@ -96,10 +110,10 @@ fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDuplicate: (Tx, Tx) -> Unit, 
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    when {
-                        edit != null -> "改这一笔"
-                        seed != null -> "修改这一笔"
-                        else -> "记一笔"
+                    when (entry) {
+                        is EntrySheet.Edit -> "编辑账单"
+                        is EntrySheet.Prefilled -> "确认账单"
+                        EntrySheet.Manual -> "新增账单"
                     },
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
@@ -245,9 +259,7 @@ fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDuplicate: (Tx, Tx) -> Unit, 
                     .clickable(enabled = canSave) {
                         if (saving) return@clickable
                         saving = true
-                        if (merchant.isNotBlank()) App.prefs.learnCategory(merchant, category)
                         scope.launch {
-                            val original = edit ?: seed?.toTx()
                             val values = (original ?: Tx(amountCents = cents, source = "手动", auto = false)).copy(
                                 amountCents = cents,
                                 income = income,
@@ -256,10 +268,11 @@ fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDuplicate: (Tx, Tx) -> Unit, 
                                 ts = TimeUtil.withDate(dateTs, original?.ts ?: System.currentTimeMillis())
                             )
                             val tx = if (original == null) values else Dedup.afterEdit(original, values)
-                            if (edit != null) {
+                            if (entry is EntrySheet.Edit) {
                                 App.repo.update(tx)
                             } else {
-                                val approved = seed?.allowDuplicate == true && seed.fingerprint == tx.fingerprint
+                                val approved = entry is EntrySheet.Prefilled && entry.allowDuplicate &&
+                                    entry.original.fingerprint == tx.fingerprint
                                 App.repo.add(tx, allowDuplicate = approved) { previous ->
                                     onDuplicate(tx, previous)
                                 }
@@ -278,17 +291,12 @@ fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDuplicate: (Tx, Tx) -> Unit, 
                 )
             }
 
-            if (edit != null) {
+            if (entry is EntrySheet.Edit) {
                 Spacer(Modifier.height(10.dp))
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .clickable {
-                            scope.launch {
-                                App.repo.remove(edit.id)
-                                onDismiss()
-                            }
-                        }
+                        .clickable(enabled = !saving) { confirmDelete = true }
                         .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -298,6 +306,30 @@ fun AddSheet(seed: DraftSeed?, edit: Tx? = null, onDuplicate: (Tx, Tx) -> Unit, 
 
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (confirmDelete && entry is EntrySheet.Edit) {
+        val tx = entry.original
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("删除这笔账单？") },
+            text = {
+                Text("${TimeUtil.dateChip(tx.ts)} · ${tx.merchant.ifBlank { tx.category }} · ${Fmt.money(tx.amountCents)} 元\n删除后无法恢复。")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (saving) return@TextButton
+                    saving = true
+                    confirmDelete = false
+                    scope.launch {
+                        App.repo.remove(tx.id)
+                        onDismiss()
+                    }
+                }) { Text("删除", color = C.warn) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
+            containerColor = C.surface
+        )
     }
 
     if (showDatePicker) {

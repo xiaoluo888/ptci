@@ -28,8 +28,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,48 +40,34 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.qingji.app.data.Dedup
+import com.qingji.app.data.Tx
 import com.qingji.app.parse.CategoryRules
 import com.qingji.app.ui.theme.C
 import com.qingji.app.ui.theme.categoryColor
 import com.qingji.app.ui.theme.tabular
-import com.qingji.app.data.Dedup
-import com.qingji.app.data.Tx
 import com.qingji.app.util.Fmt
 import com.qingji.app.util.TimeUtil
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.ceil
-
-data class CardDraft(
-    val cents: Long,
-    val income: Boolean,
-    val merchant: String,
-    val category: String,
-    val source: String,
-    val confidence: Int,
-    val time: Long,
-    val raw: String = "",
-    /** 本人账户之间的划转：只提示，不入账 */
-    val internalTransfer: Boolean = false,
-    val fingerprint: String = Dedup.identity(cents, merchant, income, null, time)
-) {
-    fun toTx() = Tx(
-        amountCents = cents, income = income, merchant = merchant, category = category,
-        source = source, ts = time, fingerprint = fingerprint, auto = true
-    )
-}
 
 /** 悬浮卡片要显示什么。识别是异步的，所以「正在识别」和「识别失败」也得是独立状态。 */
 sealed interface CardState {
     data object Loading : CardState
     data class Failed(val message: String) : CardState
+    data class Transfer(val cents: Long) : CardState
 
     /** [previous] 非空表示这个身份账本里已经有了，进卡片先问一句要不要再记 */
-    data class Ready(val draft: CardDraft, val previous: Tx? = null) : CardState
+    data class Ready(
+        val tx: Tx,
+        val canAutoSave: Boolean,
+        val previous: Tx? = null,
+        val initialCategory: String = tx.category
+    ) : CardState
 }
 
 private enum class Phase {
-    Loading, Failed, Counting, Confirm, Saving, Done, Duplicate, Skipped, Transfer, Manual
+    Counting, Confirm, Saving, Done, Duplicate, Skipped
 }
 
 @Composable
@@ -92,74 +76,10 @@ fun ConfirmCardHost(
     countdownMs: Int,
     onCommit: suspend (category: String, allowDuplicate: Boolean) -> Long,
     onUndo: suspend (id: Long) -> Unit,
-    onEdit: () -> Unit,
+    onEdit: (Tx) -> Unit,
     onManual: () -> Unit,
     onClose: () -> Unit
 ) {
-    val ready = state as? CardState.Ready
-    val draft = ready?.draft
-    val previous = ready?.previous
-    var phase by remember {
-        mutableStateOf(
-            when (state) {
-                CardState.Loading -> Phase.Loading
-                is CardState.Failed -> Phase.Failed
-                is CardState.Ready -> when {
-                    state.previous != null -> Phase.Duplicate
-                    state.draft.internalTransfer -> Phase.Transfer
-                    state.draft.confidence < 55 -> Phase.Confirm
-                    else -> Phase.Counting
-                }
-            }
-        )
-    }
-    var category by remember { mutableStateOf(draft?.category ?: "其他") }
-    var progress by remember { mutableFloatStateOf(1f) }
-    var savedId by remember { mutableLongStateOf(-1L) }
-    var forced by remember { mutableStateOf(false) }
-    // 重复提示要读「上一笔…」再决定，用自动入账那个 2.5 秒根本来不及，单独放宽
-    val totalMs = remember(previous) {
-        if (previous != null) maxOf(countdownMs.toLong(), DUPLICATE_COUNTDOWN_MS)
-        else countdownMs.toLong()
-    }
-    var secondsLeft by remember { mutableIntStateOf(ceil(totalMs / 1000.0).toInt().coerceAtLeast(1)) }
-    val scope = rememberCoroutineScope()
-
-    // 倒计时同时服务两件事：正常入账的「Xs 后自动记」，和重复提示的「Xs 后自动跳过」。
-    // 重复提示超时一律不记——用户没表态就不替他做决定。
-    LaunchedEffect(phase) {
-        if (phase != Phase.Counting && phase != Phase.Duplicate) return@LaunchedEffect
-        val total = totalMs.coerceAtLeast(600L)
-        var elapsed = 0L
-        while (elapsed < total) {
-            delay(16L)
-            elapsed += 16L
-            progress = (1f - elapsed.toFloat() / total).coerceIn(0f, 1f)
-            secondsLeft = ceil((total - elapsed) / 1000.0).toInt().coerceAtLeast(0)
-        }
-        phase = if (phase == Phase.Counting) Phase.Saving else Phase.Skipped
-    }
-
-    LaunchedEffect(phase) {
-        when (phase) {
-            Phase.Saving -> {
-                val id = onCommit(category, forced)
-                savedId = id
-                phase = if (id > 0L) Phase.Done else Phase.Skipped
-            }
-            Phase.Done, Phase.Manual, Phase.Transfer -> {
-                delay(3400L)
-                onClose()
-            }
-            Phase.Skipped -> {
-                delay(1400L)
-                onClose()
-            }
-            // 失败卡片不自动关：用户多半要照着提示去授权或手动记
-            else -> Unit
-        }
-    }
-
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -173,65 +93,126 @@ fun ConfirmCardHost(
                 .border(0.5.dp, C.line, RoundedCornerShape(22.dp))
                 .padding(16.dp)
         ) {
-            when {
-                state is CardState.Loading -> LoadingBody()
-                state is CardState.Failed -> FailedBody(state, onManual) {
-                    scope.launch { onClose() }
-                }
-                draft == null -> ManualBody(onManual)
-                draft.internalTransfer -> TransferBody(draft) { scope.launch { onClose() } }
-                previous != null && phase == Phase.Duplicate -> {
-                    DuplicateBody(
-                        draft = draft,
-                        previous = previous,
-                        secondsLeft = secondsLeft,
-                        progress = progress,
-                        onSkip = { scope.launch { onClose() } },
-                        onForce = {
-                            forced = true
-                            phase = Phase.Saving
-                        }
-                    )
-                }
-                else -> {
-                    Header(draft, category, modifier = Modifier.fillMaxWidth()) {
-                        scope.launch { onClose() }
+            when (state) {
+                CardState.Loading -> LoadingBody(onClose)
+                is CardState.Failed -> FailedBody(state, onManual, onClose)
+                is CardState.Transfer -> {
+                    LaunchedEffect(state) {
+                        delay(3400L)
+                        onClose()
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Chips(
-                        selected = category,
-                        income = draft.income,
-                        enabled = phase == Phase.Counting || phase == Phase.Confirm,
-                        onSelect = { category = it }
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    BottomBar(
-                        phase = phase,
-                        progress = progress,
-                        secondsLeft = secondsLeft,
-                        onConfirm = { phase = Phase.Saving },
-                        onUndo = {
-                            val id = savedId
-                            scope.launch {
-                                if (id > 0L) onUndo(id)
-                                onClose()
-                            }
-                        },
-                        onEdit = onEdit,
-                        onCancel = { scope.launch { onClose() } }
-                    )
+                    TransferBody(state.cents, onClose)
                 }
+                is CardState.Ready -> ReadyBody(state, countdownMs, onCommit, onUndo, onEdit, onClose)
             }
         }
     }
 }
 
 @Composable
-private fun LoadingBody() {
+private fun ReadyBody(
+    state: CardState.Ready,
+    countdownMs: Int,
+    onCommit: suspend (category: String, allowDuplicate: Boolean) -> Long,
+    onUndo: suspend (id: Long) -> Unit,
+    onEdit: (Tx) -> Unit,
+    onClose: () -> Unit
+) {
+    val draft = state.tx
+    val scope = rememberCoroutineScope()
+    var category by remember { mutableStateOf(draft.category) }
+    var allowDuplicate by remember { mutableStateOf(false) }
+    var savedId by remember { mutableLongStateOf(-1L) }
+    var phase by remember {
+        mutableStateOf(
+            when {
+                state.previous != null -> Phase.Duplicate
+                !state.canAutoSave -> Phase.Confirm
+                else -> Phase.Counting
+            }
+        )
+    }
+
+    if (phase == Phase.Duplicate) {
+        DuplicateBody(
+            draft = draft,
+            previous = requireNotNull(state.previous),
+            countdownMs = maxOf(countdownMs.toLong(), DUPLICATE_COUNTDOWN_MS),
+            onSkip = onClose,
+            onTimeout = { if (phase == Phase.Duplicate) phase = Phase.Skipped },
+            onForce = {
+                if (phase == Phase.Duplicate) {
+                    allowDuplicate = true
+                    phase = Phase.Saving
+                }
+            }
+        )
+        return
+    }
+
+    val total = countdownMs.toLong().coerceAtLeast(600L)
+    var remaining by remember { mutableLongStateOf(total) }
+    LaunchedEffect(phase) {
+        when (phase) {
+            Phase.Counting -> {
+                countDown(total) { remaining = it }
+                phase = Phase.Saving
+            }
+            Phase.Saving -> {
+                // 有上一笔时，只有明确选择「仍然记一笔」才会进入 Saving。
+                savedId = onCommit(category, allowDuplicate)
+                phase = if (savedId > 0L) Phase.Done else Phase.Skipped
+            }
+            Phase.Done, Phase.Skipped -> {
+                delay(if (phase == Phase.Done) 3400L else 1400L)
+                onClose()
+            }
+            else -> Unit
+        }
+    }
+
+    Header(draft, category, modifier = Modifier.fillMaxWidth(), onClose = onClose.takeUnless { phase == Phase.Saving })
+    Spacer(Modifier.height(10.dp))
+    Chips(
+        selected = category,
+        income = draft.income,
+        enabled = phase == Phase.Counting || phase == Phase.Confirm,
+        onSelect = { category = it }
+    )
+    Spacer(Modifier.height(14.dp))
+    BottomBar(
+        phase = phase,
+        progress = remaining.toFloat() / total,
+        secondsLeft = secondsLeft(remaining),
+        onConfirm = { phase = Phase.Saving },
+        onUndo = {
+            scope.launch {
+                if (savedId > 0L) onUndo(savedId)
+                onClose()
+            }
+        },
+        onEdit = { onEdit(draft.copy(category = category)) },
+        onCancel = onClose
+    )
+}
+
+private suspend fun countDown(total: Long, onTick: (Long) -> Unit) {
+    var remaining = total
+    while (remaining > 0) {
+        delay(16L)
+        remaining = (remaining - 16L).coerceAtLeast(0)
+        onTick(remaining)
+    }
+}
+
+private fun secondsLeft(ms: Long) = ((ms + 999L) / 1000L).toInt()
+
+@Composable
+private fun LoadingBody(onCancel: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("正在识别截图", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = C.ink)
+        Text("正在识别账单", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = C.ink)
         Spacer(Modifier.weight(1f))
-        Text("通常 2–5 秒", fontSize = 11.sp, color = C.ink3)
+        Text("取消识别", fontSize = 13.sp, color = C.accent, modifier = Modifier.clickable(onClick = onCancel).padding(8.dp))
     }
     Spacer(Modifier.height(10.dp))
     LinearProgressIndicator(
@@ -277,17 +258,13 @@ private fun FailedBody(
 }
 
 @Composable
-private fun TransferBody(draft: CardDraft, onClose: () -> Unit) {
+private fun TransferBody(cents: Long, onClose: () -> Unit) {
     Row(verticalAlignment = Alignment.Top) {
         Column(Modifier.weight(1f)) {
             Text("本人账户划转", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = C.ink)
             Spacer(Modifier.height(4.dp))
             Text(
-                if (draft.cents > 0) {
-                    "识别为本人账户之间划转 ${Fmt.money(draft.cents)}，没有计入收支。"
-                } else {
-                    "识别为本人账户之间划转，没有计入收支。"
-                },
+                transferMessage(cents),
                 fontSize = 12.sp,
                 color = C.ink3,
                 lineHeight = 18.sp
@@ -313,13 +290,20 @@ private fun TransferBody(draft: CardDraft, onClose: () -> Unit) {
  */
 @Composable
 internal fun DuplicateBody(
-    draft: CardDraft,
+    draft: Tx,
     previous: Tx,
-    secondsLeft: Int,
-    progress: Float,
+    countdownMs: Long = DUPLICATE_COUNTDOWN_MS,
     onSkip: () -> Unit,
+    onTimeout: () -> Unit = onSkip,
     onForce: () -> Unit
 ) {
+    var remaining by remember(draft, previous) { mutableLongStateOf(countdownMs) }
+    LaunchedEffect(draft, previous) {
+        countDown(countdownMs) { remaining = it }
+        onTimeout()
+    }
+    val secondsLeft = secondsLeft(remaining)
+    val progress = remaining.toFloat() / countdownMs
     val bar by animateFloatAsState(progress, tween(120), label = "dupBar")
     Column {
         Row(verticalAlignment = Alignment.Top) {
@@ -344,7 +328,7 @@ internal fun DuplicateBody(
             }
             Spacer(Modifier.width(8.dp))
             Text(
-                (if (draft.income) "+" else "") + Fmt.money(draft.cents),
+                (if (draft.income) "+" else "") + Fmt.money(draft.amountCents),
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Medium,
                 color = C.ink3,
@@ -396,7 +380,7 @@ internal fun DuplicateBody(
 }
 
 @Composable
-private fun Header(draft: CardDraft, category: String, modifier: Modifier = Modifier, onClose: () -> Unit) {
+private fun Header(draft: Tx, category: String, modifier: Modifier = Modifier, onClose: (() -> Unit)?) {
     Row(modifier, verticalAlignment = Alignment.Top) {
         Box(
             Modifier
@@ -418,21 +402,22 @@ private fun Header(draft: CardDraft, category: String, modifier: Modifier = Modi
             Text(
                 text = (if (draft.income) "收入" else "支出") +
                     " · ${category} · ${draft.source} · " +
-                        if (Dedup.isDateOnly(draft.fingerprint)) TimeUtil.dateChip(draft.time)
-                        else TimeUtil.timeLabel(draft.time),
+                        if (Dedup.isDateOnly(draft.fingerprint)) TimeUtil.dateChip(draft.ts)
+                        else TimeUtil.timeLabel(draft.ts),
                 fontSize = 11.sp,
                 color = C.ink3
             )
         }
         Spacer(Modifier.width(8.dp))
         Text(
-            text = (if (draft.income) "+" else "") + Fmt.money(draft.cents),
+            text = (if (draft.income) "+" else "") + Fmt.money(draft.amountCents),
             fontSize = 21.sp,
             fontWeight = FontWeight.Medium,
             color = if (draft.income) C.income else C.ink,
             style = tabular,
             letterSpacing = (-0.5).sp
         )
+        if (onClose == null) return@Row
         Spacer(Modifier.width(6.dp))
         Box(
             Modifier
@@ -506,6 +491,7 @@ private fun BottomBar(
                         color = C.ink3,
                         modifier = Modifier.weight(1f)
                     )
+                    if (phase == Phase.Saving) return@Row
                     Text(
                         "修改",
                         fontSize = 13.sp,
@@ -579,30 +565,7 @@ private fun BottomBar(
 
             Phase.Skipped -> Text("已跳过，这笔没有记录", fontSize = 12.sp, color = C.ink3)
 
-            Phase.Loading, Phase.Failed, Phase.Duplicate, Phase.Transfer, Phase.Manual -> Unit
-        }
-    }
-}
-
-@Composable
-private fun ManualBody(onManual: () -> Unit) {
-    Column {
-        Text("没认出金额", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = C.ink)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "这页上找不到可用的金额，可能被 App 挡住了。可以手动记一笔。",
-            fontSize = 12.sp,
-            color = C.ink3,
-            lineHeight = 18.sp
-        )
-        Spacer(Modifier.height(12.dp))
-        Box(
-            Modifier
-                .background(C.accent, RoundedCornerShape(11.dp))
-                .clickable { onManual() }
-                .padding(horizontal = 16.dp, vertical = 9.dp)
-        ) {
-            Text("手动记一笔", fontSize = 13.sp, color = androidx.compose.ui.graphics.Color.White)
+            Phase.Duplicate -> Unit
         }
     }
 }
@@ -611,4 +574,4 @@ private fun ManualBody(onManual: () -> Unit) {
  * 重复提示的最短停留时间。跟自动入账共用一个倒计时设置会让提示一闪而过，
  * 所以这里给一个下限，用户至少有时间读完「上一笔」再决定。
  */
-internal const val DUPLICATE_COUNTDOWN_MS = 6000L
+private const val DUPLICATE_COUNTDOWN_MS = 6000L

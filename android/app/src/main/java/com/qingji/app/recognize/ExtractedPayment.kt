@@ -38,10 +38,6 @@ data class ExtractedPayment(
     val netCents: Long get() = amountCents - deductCents
 }
 
-/**
- * 过完校验、可以落到账本上的一笔。
- * 与 UI 的 CardDraft 分开：识别层不该依赖界面。
- */
 data class Recognized(
     val kind: PaymentKind,
     val amountCents: Long,

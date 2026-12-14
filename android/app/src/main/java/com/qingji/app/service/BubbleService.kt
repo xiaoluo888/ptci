@@ -28,25 +28,29 @@ import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.qingji.app.App
 import com.qingji.app.R
-import com.qingji.app.data.Dedup
+import com.qingji.app.data.SCREENSHOT_SOURCE
 import com.qingji.app.data.Tx
+import com.qingji.app.data.toTx
+import com.qingji.app.data.toTxOrNull
 import com.qingji.app.parse.PayParser
 import com.qingji.app.recognize.Recognized
 import com.qingji.app.recognize.VisionClient
 import com.qingji.app.recognize.VisionException
 import com.qingji.app.recognize.VisionModel
-import com.qingji.app.ui.CardDraft
 import com.qingji.app.ui.CardState
 import com.qingji.app.ui.ConfirmCardHost
 import com.qingji.app.ui.MainActivity
-import com.qingji.app.ui.toDraftSeed
 import com.qingji.app.ui.theme.JijiTheme
 import com.qingji.app.util.Trace
+import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
 
 class BubbleService : Service() {
 
@@ -61,25 +65,32 @@ class BubbleService : Service() {
     private var currentPkg = ""
     private var ballShown = false
 
-    /** 一次识别没走完之前不接受新的点击 */
-    @Volatile
-    private var busy = false
+    private var recognition: Job? = null
 
     override fun onCreate() {
         super.onCreate()
         instance = this
-        selfForeground = consumePendingSelf()
+        selfForeground = pendingSelf
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         startAsForeground()
-        if (Settings.canDrawOverlays(this)) addBall()
+        currentPkg = lastForegroundPkg
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!canRun(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        refresh()
+        return START_STICKY
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
         instance = null
+        recognition?.cancel()
+        mainHandler.removeCallbacksAndMessages(null)
         removeBall()
         dismissCard()
         super.onDestroy()
@@ -161,6 +172,7 @@ class BubbleService : Service() {
     /** 显示规则只有一个入口，避免各处判断不一致 */
     private fun shouldShowBall(pkg: String): Boolean {
         // 关掉「只在支付类应用里出现」= 一直显示，桌面和轻记界面上也留着
+        if (!App.prefs.bubbleOn) return false
         if (!App.prefs.onlyPayApps) return true
         if (pkg == packageName) return false
         // 读屏没连上时无法判断前台是谁，这时宁可显示球（点一下会提示去开权限），
@@ -193,15 +205,30 @@ class BubbleService : Service() {
 
     fun handleForegroundApp(pkg: String) {
         currentPkg = pkg
-        if (ball == null && Settings.canDrawOverlays(this)) addBall()
+        if (ball == null && canRun(this)) addBall()
         val show = visibleNow()
         Trace.d("ball pkg=$pkg show=$show self=$selfForeground only=${App.prefs.onlyPayApps}")
         setBallVisible(show)
     }
 
-    /** 清单改了以后立刻按当前前台重算一次显隐 */
-    fun refresh() {
+    /** 就地更新尺寸、透明度和显隐，避免重启服务打断正在确认的账单。 */
+    private fun refresh() {
         handleForegroundApp(currentPkg)
+        val view = ball ?: return
+        val lp = ballParams ?: return
+        view.visualAlpha = if (ballShown) App.prefs.ballAlpha / 100f else 0f
+        val size = dp(App.prefs.ballSizeDp)
+        if (lp.width == size) return
+        lp.width = size
+        lp.height = size
+        lp.x = lp.x.coerceIn(0, (screenWidth() - size).coerceAtLeast(0))
+        lp.y = lp.y.coerceIn(0, (screenHeight() - size).coerceAtLeast(0))
+        try {
+            wm.updateViewLayout(view, lp)
+        } catch (_: IllegalArgumentException) {
+            // 权限或窗口在滑动中发生变化，下一次刷新重新挂载。
+            removeBall()
+        }
     }
 
     fun handleSelfForeground(front: Boolean) {
@@ -214,7 +241,7 @@ class BubbleService : Service() {
     /** 优先用单张截图识别，无法截屏时才用无障碍读取文字。 */
     private fun onBallTap() {
         ball?.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
-        if (busy) return
+        if (recognition?.isActive == true || !canRun(this)) return
         val pkg = currentPkg
         val service = PayAccessibilityService.instance
         val visionOn = App.prefs.visionOn
@@ -240,123 +267,93 @@ class BubbleService : Service() {
 
     private fun recognizeByScreenshot(service: PayAccessibilityService, pkg: String, model: VisionModel) {
         dismissCard()
-        busy = true
-        App.scope.launch {
+        recognition = App.scope.launch(Dispatchers.Main) {
+            // 先取图再弹「正在识别」：卡片本身也是 overlay，先弹就会被截进去
+            val jpeg = when (val shot = captureWithBallHidden(service)) {
+                is ScreenCapture.Shot.Ok -> shot.jpeg
+                ScreenCapture.Shot.Empty -> {
+                    fail("这次没截到画面，可以再点一次球，或用系统截图后分享到轻记。")
+                    return@launch
+                }
+                ScreenCapture.Shot.Blank -> {
+                    fail("截到的是一片空白。可以换到支付结果页再试，或者手动记账。")
+                    return@launch
+                }
+            }
+
+            showCard(CardState.Loading)
+
+            if (model != App.prefs.visionModel) {
+                fail("识别设置已更改，请重新点一次悬浮球。")
+                return@launch
+            }
+            val key = App.prefs.apiKey(model)
+            if (key.isEmpty()) {
+                fail(VisionException.MissingKey.message ?: "还没填 API Key。")
+                return@launch
+            }
             try {
-                // 先取图再弹「正在识别」：卡片本身也是 overlay，先弹就会被截进去
-                val jpeg = when (val shot = captureWithBallHidden(service)) {
-                    is ScreenCapture.Shot.Ok -> shot.jpeg
-                    ScreenCapture.Shot.Empty -> {
-                        fail("这次没截到画面，可以再点一次球，或用系统截图后分享到轻记。")
-                        return@launch
-                    }
-                    ScreenCapture.Shot.Blank -> {
-                        fail("截到的是一片空白。可以换到支付结果页再试，或者手动记账。")
-                        return@launch
-                    }
-                }
-
-                mainHandler.post { showCard(CardState.Loading) }
-
-                if (model != App.prefs.visionModel) {
-                    fail("识别设置已更改，请重新点一次悬浮球。")
-                    return@launch
-                }
-                val key = App.prefs.apiKey(model)
-                if (key.isEmpty()) {
-                    fail(VisionException.MissingKey.message ?: "还没填 API Key。")
-                    return@launch
-                }
-                try {
-                    val recognized = VisionClient.recognize(jpeg, model, key)
-                    present(recognized, pkg)
-                } catch (e: VisionException) {
-                    fail(e.message ?: "识别失败。")
-                } catch (t: Throwable) {
-                    fail("识别出错了：${t.message ?: t.javaClass.simpleName}")
-                }
-            } finally {
-                busy = false
+                val recognized = VisionClient.recognize(jpeg, model, key)
+                present(recognized, pkg)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: VisionException) {
+                fail(e.message ?: "识别失败。")
+            } catch (t: Throwable) {
+                fail("识别出错了：${t.message ?: t.javaClass.simpleName}")
             }
         }
     }
 
     private fun readByText(svc: PayAccessibilityService, pkg: String) {
         showCard(CardState.Loading)
-        App.scope.launch {
-            val lines = svc.readScreenWithLookback()
-            val res = if (lines.isEmpty()) null else PayParser.parse(lines, pkg, App.prefs)
+        recognition = App.scope.launch(Dispatchers.Main) {
+            val res = withContext(Dispatchers.Default) {
+                val lines = svc.readScreenWithLookback()
+                if (lines.isEmpty()) null else PayParser.parse(lines, pkg, App.prefs)
+            }
             if (res == null) {
-                mainHandler.post { showCard(CardState.Failed("这页上没找到能确认的金额，可能被 App 挡住了。")) }
+                fail("这页上没找到能确认的金额，可能被 App 挡住了。")
             } else {
-                showRecognizedCard(textDraft(res))
+                showRecognizedCard(res.toTx(), res.canAutoSave)
             }
         }
     }
 
     /** 藏球 → 等一帧 → 截屏 → 还原球。球是 overlay 窗口，不藏就会出现在图里。 */
     private suspend fun captureWithBallHidden(service: PayAccessibilityService): ScreenCapture.Shot {
-        withContext(Dispatchers.Main) { setBallVisible(false) }
+        setBallVisible(false)
         return try {
             delay(160)
             ScreenCapture.grab(service)
         } finally {
-            withContext(Dispatchers.Main) { setBallVisible(visibleNow()) }
+            setBallVisible(visibleNow())
         }
     }
 
     private suspend fun present(recognized: Recognized, pkg: String) {
-        showRecognizedCard(visionDraft(recognized, pkg))
+        val source = if (pkg.isNotEmpty()) App.prefs.sourceName(pkg) else SCREENSHOT_SOURCE
+        val tx = recognized.toTxOrNull(source, auto = true)
+        if (tx == null) {
+            showCard(CardState.Transfer(recognized.amountCents))
+        } else {
+            // 结构化结果已经校验过，可以进入自动记账倒计时。
+            showRecognizedCard(tx, canAutoSave = true)
+        }
     }
 
-    /**
-     * 弹卡片之前先查一次重。查到就把上一笔一起带进卡片，
-     * 由用户决定「跳过」还是「仍然记一笔」——机器只负责提醒，不替他决定。
-     */
-    private suspend fun showRecognizedCard(draft: CardDraft) {
-        val previous = if (draft.internalTransfer) null else App.repo.findDuplicate(draft.toTx())
-        showReady(draft, previous)
+    private suspend fun showRecognizedCard(tx: Tx, canAutoSave: Boolean) {
+        val previous = App.repo.findDuplicate(tx)
+        currentCoroutineContext().ensureActive()
+        showCard(CardState.Ready(tx, canAutoSave, previous))
     }
 
-    private fun showReady(draft: CardDraft, previous: Tx?) {
-        mainHandler.post { showCard(CardState.Ready(draft, previous)) }
-    }
-
-    private fun fail(message: String) {
-        mainHandler.post { showCard(CardState.Failed(message)) }
-    }
-
-    private fun visionDraft(r: Recognized, pkg: String): CardDraft {
-        val source = if (pkg.isNotEmpty()) App.prefs.sourceName(pkg) else SOURCE_SCREENSHOT
-        val seed = r.toDraftSeed()
-        return CardDraft(
-            cents = seed.cents,
-            income = seed.income,
-            merchant = seed.merchant,
-            category = seed.category,
-            source = source,
-            // 结构化输出，字段齐全才走到这里，直接给自动入账的倒计时
-            confidence = 92,
-            time = seed.time,
-            internalTransfer = r.isInternalTransfer,
-            fingerprint = seed.fingerprint
-        )
-    }
-
-    private fun textDraft(res: PayParser.Result): CardDraft = CardDraft(
-        cents = res.amountCents,
-        income = res.income,
-        merchant = res.merchant,
-        category = res.category,
-        source = res.source,
-        confidence = res.confidence,
-        time = System.currentTimeMillis(),
-        raw = res.raw
-    )
+    private fun fail(message: String) = showCard(CardState.Failed(message))
 
     // ------------------------------------------------------------ 识别卡片
 
     private fun showCard(state: CardState) {
+        if (instance !== this || !canRun(this)) return
         dismissCard()
         val owner = OverlayLifecycleOwner()
 
@@ -382,16 +379,19 @@ class BubbleService : Service() {
                         state = state,
                         countdownMs = App.prefs.countdownMs.toInt(),
                         onCommit = { category, allowDuplicate -> commit(state, category, allowDuplicate) },
-                        onUndo = { id -> undoSave(id) },
-                        onEdit = {
+                        onUndo = { id -> App.repo.remove(id) },
+                        onEdit = { tx ->
                             dismissCard()
-                            openApp(state)
+                            openApp(tx)
                         },
                         onManual = {
                             dismissCard()
                             openApp(null)
                         },
-                        onClose = { dismissCard() }
+                        onClose = {
+                            if (state == CardState.Loading) recognition?.cancel()
+                            dismissCard()
+                        }
                     )
                 }
             }
@@ -418,22 +418,13 @@ class BubbleService : Service() {
     }
 
     private suspend fun commit(state: CardState, category: String, allowDuplicate: Boolean): Long {
-        val draft = (state as? CardState.Ready)?.draft ?: return -1L
-        if (draft.internalTransfer) return -1L
-        // 商户名和来源同名时说明没认出真正的对方，学了也是污染规则
-        if (category != draft.category && draft.merchant != draft.source) {
-            App.prefs.learnCategory(draft.merchant, category)
-        }
-        val tx = draft.toTx().copy(category = category)
-        val id = App.repo.add(tx, allowDuplicate) { previous ->
-            showReady(draft.copy(category = category), previous)
+        if (state !is CardState.Ready) return -1L
+        val tx = state.tx.copy(category = category)
+        val id = App.repo.add(tx, allowDuplicate, userCategorized = category != state.initialCategory) { previous ->
+            mainHandler.post { showCard(state.copy(tx = tx, previous = previous)) }
         }
         if (id > 0L) buzz()
         return id
-    }
-
-    private suspend fun undoSave(id: Long) {
-        App.repo.remove(id)
     }
 
     private fun buzz() {
@@ -446,16 +437,18 @@ class BubbleService : Service() {
         }
     }
 
-    private fun openApp(state: CardState?) {
-        val draft = (state as? CardState.Ready)?.draft
+    private fun openApp(draft: Tx?) {
         val i = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            if (draft != null) {
-                putExtra(MainActivity.EXTRA_DRAFT_CENTS, draft.cents)
+            if (draft == null) {
+                putExtra(MainActivity.EXTRA_MANUAL, true)
+            } else {
+                putExtra(MainActivity.EXTRA_DRAFT_CENTS, draft.amountCents)
+                putExtra(MainActivity.EXTRA_DRAFT_SOURCE, draft.source)
                 putExtra(MainActivity.EXTRA_DRAFT_MERCHANT, draft.merchant)
                 putExtra(MainActivity.EXTRA_DRAFT_CATEGORY, draft.category)
                 putExtra(MainActivity.EXTRA_DRAFT_INCOME, draft.income)
-                putExtra(MainActivity.EXTRA_DRAFT_TIME, draft.time)
+                putExtra(MainActivity.EXTRA_DRAFT_TIME, draft.ts)
                 putExtra(MainActivity.EXTRA_DRAFT_FINGERPRINT, draft.fingerprint)
             }
         }
@@ -598,35 +591,46 @@ class BubbleService : Service() {
     companion object {
         private const val NOTI_ID = 1001
 
-        /** 识别时没有拿到前台应用名，来源就写「截图」。 */
-        private const val SOURCE_SCREENSHOT = "截图"
-
         @Volatile
         var instance: BubbleService? = null
             private set
 
-        fun start(ctx: Context) {
+        private var lastForegroundPkg = ""
+
+        private fun canRun(ctx: Context) = App.prefs.bubbleOn && Settings.canDrawOverlays(ctx)
+
+        fun sync(ctx: Context) {
+            if (!canRun(ctx)) {
+                stop(ctx)
+                return
+            }
+            start(ctx)
+        }
+
+        private fun start(ctx: Context) {
             try {
                 ContextCompat.startForegroundService(ctx, Intent(ctx, BubbleService::class.java))
             } catch (t: Throwable) {
             }
         }
 
-        fun stop(ctx: Context) {
+        private fun stop(ctx: Context) {
             try {
                 ctx.stopService(Intent(ctx, BubbleService::class.java))
             } catch (t: Throwable) {
             }
         }
 
-        fun onForegroundApp(pkg: String, ctx: Context? = null) {
+        fun onForegroundApp(pkg: String, ctx: Context) {
+            lastForegroundPkg = pkg
+            if (!canRun(ctx)) return
             val inst = instance
             if (inst != null) {
                 inst.handleForegroundApp(pkg)
                 return
             }
             // 悬浮球服务被系统清掉过：读屏还在，就顺手把它拉起来，别让球消失得没道理
-            if (ctx != null) start(ctx)
+            start(ctx)
         }
 
         fun refresh() {
@@ -642,30 +646,18 @@ class BubbleService : Service() {
         @Volatile
         private var pendingSelf = false
 
-        internal fun consumePendingSelf(): Boolean = pendingSelf
-
         /** 通知里识别出来的账，直接入账（无悬浮球权限时也算兜底） */
         fun fromNotification(pkg: String, lines: List<String>) {
             if (!App.prefs.notifyOn) return
             val res = PayParser.parse(lines, pkg, App.prefs) ?: return
-            if (res.confidence < 55) return
+            if (!res.canAutoSave) return
             // 服务活着就让用户看一眼再入账；服务被系统清掉才静默补记，避免丢账
-            instance?.let {
-                App.scope.launch { it.showRecognizedCard(it.textDraft(res)) }
-                return
+            val service = instance?.takeIf { canRun(it) }
+            val tx = res.toTx()
+            App.scope.launch(Dispatchers.Main) {
+                if (service != null) service.showRecognizedCard(tx, res.canAutoSave)
+                else App.repo.add(tx)
             }
-            val now = System.currentTimeMillis()
-            val tx = Tx(
-                amountCents = res.amountCents,
-                income = res.income,
-                merchant = res.merchant,
-                category = res.category,
-                source = res.source,
-                ts = now,
-                fingerprint = Dedup.identity(res.amountCents, res.merchant, res.income, null, now),
-                auto = true
-            )
-            App.scope.launch { App.repo.add(tx) }
         }
     }
 }
