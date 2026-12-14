@@ -21,6 +21,22 @@ xcrun swiftc ios/Qingji/{LedgerEntry,LedgerStore,PaymentRecognition}.swift \
   "$qa_dir/payment-tests"
 ```
 
+## 用 SideStore 给自己和朋友安装
+
+在 Mac 的仓库根目录运行：
+
+```sh
+./ios/package-sidestore.sh
+```
+
+命令会构建 iPhone 的 Release 版本，将未签名的 IPA 放到 `ios/build/`，并打印文件路径。文件名包含 App 版本和构建号。打包时无需连接 iPhone，也无需登录 Apple 账号。把这个 `.ipa` 文件发给朋友即可。
+
+1. 每个人第一次用自己的电脑和 Apple 账号，按 [SideStore 安装指南](https://docs.sidestore.io/docs/installation/install) 在 iPhone 上安装并刷新 SideStore。轻记要求 iOS 17 或更新版本。
+2. 在 iPhone 上把轻记的 IPA 存到「文件」。连上 Wi-Fi，打开 LocalDevVPN，然后在 SideStore 的 **My Apps** 点左上角的 **＋**，选择轻记 IPA，等待签名和安装完成。
+3. 免费账号的签名有效期为 7 天。到期前在 **My Apps** 分别刷新轻记和 SideStore。常规续签可以直接在手机上完成。更新轻记时，用原来的 Apple 账号在 SideStore 导入新版 IPA 覆盖安装。手机上已有账本时，先保留原 App 并确认能覆盖安装。
+
+模拟器可以验证轻记功能。导入 IPA、安装和续签都在 iPhone 真机上验证。首次安装后可先手动刷新轻记，再打开确认账本仍在。
+
 ## 支付截图记账
 
 轻记将单笔交易截图发送给当前选中的模型，识别金额、交易对方、发生时间和分类。DeepSeek、阿里云百炼和中转站都用严格工具调用返回账单字段，共用一份 JSON Schema。客户端再次校验交易类型、整数分和分类，通过后才会自动入账。分类沿用 Android 的收支列表。已确认的他人转账固定记为「转账」收入。快捷指令在后台保存明确的收支，保留当前界面。相册选图可在保存前核对。
