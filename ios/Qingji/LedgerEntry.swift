@@ -125,15 +125,19 @@ struct PaymentIdentity: Equatable {
 struct LedgerTotals {
     private(set) var income: Int64 = 0
     private(set) var expense: Int64 = 0
+    private(set) var expenseCount = 0
     var balance: Int64 { income - expense }
 
     init(_ entries: [LedgerEntry]) {
-        for entry in entries {
-            if entry.isIncome {
-                income += entry.amountInCents
-            } else {
-                expense += entry.amountInCents
-            }
+        for entry in entries { add(entry) }
+    }
+
+    private mutating func add(_ entry: LedgerEntry) {
+        if entry.isIncome {
+            income += entry.amountInCents
+        } else {
+            expense += entry.amountInCents
+            expenseCount += 1
         }
     }
 
@@ -155,8 +159,76 @@ struct LedgerTotals {
     }
 }
 
+enum LedgerPeriod: String, CaseIterable {
+    case today = "今日"
+    case week = "本周"
+    case month = "本月"
+
+    func range(containing date: Date) -> Range<Date> {
+        let calendar = LedgerDates.calendar
+        let component: Calendar.Component = switch self {
+        case .today: .day
+        case .week: .weekOfYear
+        case .month: .month
+        }
+        // 右边界不计入本期，避免次日零点的账目被重复统计。
+        guard let interval = calendar.dateInterval(of: component, for: date) else { return date..<date }
+        return interval.start..<interval.end
+    }
+}
+
+struct LedgerOverview {
+    let entries: [LedgerEntry]
+    let totals: LedgerTotals
+    let breakdown: ExpenseShares
+
+    init(_ all: [LedgerEntry], date: Date, selected: LedgerPeriod) {
+        // 从完整账本取本周，月初可能还包含上月甚至上年的交易。
+        let range = selected.range(containing: date)
+        entries = all.filter { range.contains($0.date) }
+        totals = LedgerTotals(entries)
+        breakdown = ExpenseShares(entries)
+    }
+}
+
+struct ExpenseShares {
+    struct Slice: Identifiable {
+        let category: String
+        let fraction: Double
+        let percent: Int
+        var id: String { category }
+    }
+
+    let total: Int64
+    let slices: [Slice]
+
+    init(_ entries: [LedgerEntry]) {
+        let groups = LedgerTotals.byCategory(entries, direction: .expense)
+        let sum = groups.reduce(Int64(0)) { $0 + $1.cents }
+        total = sum
+        // 与 Android 一致，前五类按全部支出计算占比，剩余部分保留底色。
+        slices = sum > 0 ? groups.prefix(5).map {
+            Slice(category: $0.category, fraction: Double($0.cents) / Double(sum),
+                  percent: Int(sum.dividingFullWidth($0.cents.multipliedFullWidth(by: 100)).quotient))
+        } : []
+    }
+}
+
 enum Money {
     private static let locale = Locale(identifier: "zh_CN")
+    static let currencySymbol = locale.currencySymbol ?? "CNY"
+
+    static func amount(_ cents: Int64) -> String {
+        (Decimal(cents) / 100).formatted(.number.locale(locale).precision(.fractionLength(2)))
+    }
+
+    static func compact(_ cents: Int64) -> String {
+        if cents >= 1_000_000 {
+            return (Decimal(cents) / 1_000_000).formatted(.number.locale(locale).precision(.fractionLength(1))) + "万"
+        }
+        if cents < 10_000 { return amount(cents) }
+        return (Decimal(cents) / 100).formatted(.number.locale(locale).precision(.fractionLength(0...2)))
+    }
 
     static func format(_ cents: Int64) -> String {
         (Decimal(cents) / 100).formatted(.currency(code: "CNY").locale(locale))
@@ -183,20 +255,18 @@ enum Money {
 }
 
 enum LedgerDates {
-    static let calendar = Calendar(identifier: .gregorian)
+    static var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.firstWeekday = 2 // 与 Android 一致，本地时间周一零点起算。
+        return calendar
+    }
     static let locale = Locale(identifier: "zh_CN")
 
     static func startOfMonth(_ date: Date) -> Date {
-        calendar.dateInterval(of: .month, for: date)?.start ?? date
+        LedgerPeriod.month.range(containing: date).lowerBound
     }
 
     static func movingMonth(_ date: Date, by offset: Int) -> Date {
         calendar.date(byAdding: .month, value: offset, to: startOfMonth(date)) ?? date
-    }
-
-    static func entries(_ entries: [LedgerEntry], inMonthOf date: Date) -> [LedgerEntry] {
-        let start = startOfMonth(date)
-        let end = movingMonth(start, by: 1)
-        return entries.filter { $0.date >= start && $0.date < end }
     }
 }

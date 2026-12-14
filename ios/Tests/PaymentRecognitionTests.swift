@@ -340,6 +340,70 @@ struct PaymentRecognitionTests {
         let grouped = LedgerTotals.byCategory([legacyHome, newHome], direction: .expense)
         precondition(legacyHome.displayCategory == "居住" && legacyHome.matches("住房"))
         precondition(grouped.count == 1 && grouped.first?.category == "居住" && grouped.first?.cents == 300)
-        print("交易方向、分类、红包抵扣、跨路径查重和账本重读检查通过")
+        checkLedgerPeriods()
+        checkExpenseShares()
+        print("交易方向、分类、红包抵扣、跨路径查重、账本重读和日周月统计、分类占比检查通过")
+    }
+
+    private static func checkLedgerPeriods() {
+        func date(_ year: Int, _ month: Int, _ day: Int) -> Date {
+            LedgerDates.calendar.date(from: DateComponents(year: year, month: month, day: day))!
+        }
+        func entry(_ date: Date, _ cents: Int64, income: Bool = false) -> LedgerEntry {
+            LedgerEntry(amountInCents: cents, direction: income ? .income : .expense,
+                        category: income ? "退款" : "餐饮", note: "", date: date)
+        }
+
+        // 2027 年元旦是周五，本周的周一在上一年。
+        let friday = date(2027, 1, 1)
+        let monday = date(2026, 12, 28)
+        let nextMonday = date(2027, 1, 4)
+        let rows = [
+            entry(date(2027, 2, 1), 8000),
+            entry(nextMonday, 400),
+            entry(nextMonday.addingTimeInterval(-1), 300),
+            entry(date(2027, 1, 2), 200),
+            entry(friday, 99, income: true),
+            entry(friday, 101),
+            entry(monday, 500),
+            entry(monday.addingTimeInterval(-1), 999)
+        ]
+        let day = LedgerOverview(rows, date: friday, selected: .today)
+        let week = LedgerOverview(rows, date: friday, selected: .week)
+        let month = LedgerOverview(rows, date: friday, selected: .month)
+        precondition(day.totals.expense == 101 && day.totals.balance == -2)
+        precondition(week.totals.expense == 1101 && week.totals.expenseCount == 4)
+        precondition(month.totals.expense == 1001 && month.totals.income == 99)
+        precondition(week.entries.map(\.id) == rows[2...6].map(\.id))
+        for result in [day, week, month] {
+            precondition(result.breakdown.total == result.totals.expense)
+            precondition(result.breakdown.slices.map(\.percent) == [100])
+        }
+        let newWeek = LedgerOverview(rows, date: nextMonday, selected: .week)
+        precondition(newWeek.totals.expense == 400 && newWeek.entries.count == 1)
+        let leapDay = date(2024, 2, 29)
+        precondition(LedgerPeriod.month.range(containing: leapDay) == date(2024, 2, 1)..<date(2024, 3, 1))
+        // 在有夏令时的时区，自然日不一定是 24 小时。
+        let spring = date(2026, 3, 8)
+        precondition(LedgerPeriod.today.range(containing: spring).upperBound == date(2026, 3, 9))
+    }
+
+    private static func checkExpenseShares() {
+        func expense(_ category: String, _ value: Int64) -> LedgerEntry {
+            LedgerEntry(amountInCents: value, direction: .expense, category: category, note: "", date: Date())
+        }
+        let refund = LedgerEntry(amountInCents: 1000, direction: .income, category: "退款", note: "", date: Date())
+        precondition(ExpenseShares([]).slices.isEmpty && ExpenseShares([refund]).slices.isEmpty)
+        let rows = [expense("医疗", 1500), expense("购物", 79108), expense("其他", 146500),
+                    expense("餐饮", 22300), expense("购物", 7892), expense("通讯", 8927), refund]
+        let chart = ExpenseShares(rows)
+        precondition(chart.total == 266227 && Money.compact(chart.total) == "2,662.27")
+        precondition(chart.slices.map(\.category) == ["其他", "购物", "餐饮", "通讯", "医疗"])
+        precondition(chart.slices.map(\.percent) == [55, 32, 8, 3, 0])
+        precondition(abs(chart.slices.reduce(0) { $0 + $1.fraction } - 1) < 0.000001)
+        let six = ExpenseShares(rows + [expense("交通", 1000)])
+        precondition(six.total == 267227 && six.slices.count == 5)
+        precondition(six.slices[0].percent == 54 && six.slices[4].category == "医疗")
+        precondition(Money.compact(1490) == "14.90" && Money.compact(1234567) == "1.2万")
     }
 }

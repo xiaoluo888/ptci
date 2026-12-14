@@ -1,6 +1,8 @@
 # 轻记 iOS
 
-iOS 客户端使用 SwiftUI，支持 iOS 17 及以上。账本首页聚合月度收支与结余、分类统计和按日明细。支持按分类或备注搜索当月记录，以及新增、编辑和删除账目。账目以整数分保存在设备本地。
+iOS 客户端使用 SwiftUI，支持 iOS 17 及以上。账本首页默认显示本月支出。切换「今日 / 本周 / 本月」时，金额、笔数、分类占比和按日明细一起更新。本周按手机本地时间从周一零点算到下周一零点（不含），跨月、跨年也包含整周。点支出标题可选择历史月份。
+
+圆环中心显示全部支出，图例按金额从高到低展示前五类，百分比按全部支出向下取整。超过五类时，其余支出保留为浅色底环。点图表或底部「统计」可查看完整分类、收入和结余。支持按分类或备注搜索，以及新增、编辑和删除账目。账目以整数分保存在设备本地。
 
 ## 开发和运行
 
@@ -31,6 +33,8 @@ xcrun swiftc ios/Qingji/{LedgerEntry,LedgerStore,PaymentRecognition}.swift \
 
 命令会构建 iPhone 的 Release 版本，将未签名的 IPA 放到 `ios/build/`，并打印文件路径。文件名包含 App 版本和构建号。打包时无需连接 iPhone，也无需登录 Apple 账号。把这个 `.ipa` 文件发给朋友即可。
 
+SideStore 会用安装包的显示名注册 App ID。为避免 Apple 拒绝中文 `appIdName`，脚本只给这个安装包使用英文显示名 `Qingji`。Xcode 直接安装的版本仍叫「轻记」。SideStore 默认可能在 Bundle ID 后追加团队标识，新安装的 Qingji 会有独立的本地账本。确认账目已迁移前，请保留原来的「轻记」。
+
 1. 每个人第一次用自己的电脑和 Apple 账号，按 [SideStore 安装指南](https://docs.sidestore.io/docs/installation/install) 在 iPhone 上安装并刷新 SideStore。轻记要求 iOS 17 或更新版本。
 2. 在 iPhone 上把轻记的 IPA 存到「文件」。连上 Wi-Fi，打开 LocalDevVPN，然后在 SideStore 的 **My Apps** 点左上角的 **＋**，选择轻记 IPA，等待签名和安装完成。
 3. 免费账号的签名有效期为 7 天。到期前在 **My Apps** 分别刷新轻记和 SideStore。常规续签可以直接在手机上完成。更新轻记时，用原来的 Apple 账号在 SideStore 导入新版 IPA 覆盖安装。手机上已有账本时，先保留原 App 并确认能覆盖安装。
@@ -49,7 +53,7 @@ xcrun swiftc ios/Qingji/{LedgerEntry,LedgerStore,PaymentRecognition}.swift \
 
 快捷指令在另一个进程里写盘，所以回到前台时会重读账本；「查看这笔」要打开的记录 id 也另存一份，避免前后台进程之间递丢。
 
-在账本右上角点齿轮打开「识别模型」，选择 DeepSeek、阿里云百炼或中转站，再保存对应的 API Key。三家的 Key 分别存入设备钥匙串，互不复用。百炼使用北京地域的兼容接口。识别默认关闭思考，百炼的 `glm-5.4` 仅支持思考模式，选择它时需要主动开启。
+在账本底部点「设置」打开「识别模型」，选择 DeepSeek、阿里云百炼或中转站，再保存对应的 API Key。三家的 Key 分别存入设备钥匙串，互不复用。百炼使用北京地域的兼容接口。识别默认关闭思考，百炼的 `glm-5.4` 仅支持思考模式，选择它时需要主动开启。
 
 DeepSeek 使用 `deepseek-flash`。百炼可选 `qwen4-max`、`glm-5.4`、`kimi-k3.1-pro`、`deepseek-v4.1-flash-1017`、`deepseek-v4.1-flash` 和 `qwen4-35b-a3b`。中转站走 `https://www.codeok.cc/v1` 的兼容接口，请求 `deepseek-v4.1-flash`（中转站不接受 `-1017` 后缀，实测返回 404 `model_not_found`）。中转站转发的是同一个 1017 模型，配置标识另起为 `relay/deepseek-v4.1-flash-1017`，请求体里的 `model` 字段与实际 `modelID` 分开维护，避免和百炼那条撞值。
 
