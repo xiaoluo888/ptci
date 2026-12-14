@@ -1,8 +1,8 @@
 package com.qingji.app.recognize
 
 /**
- * 识别用的模型与服务商。id 就是请求体里的 model 字段，
- * 与 iOS 版保持同一份清单，换模型两端一起换。
+ * 内置服务商。只有内置服务商才有厂商私有的参数适配（见 [VisionModel.Flavor]），
+ * 用户自己加的供应商一律走 OpenAI 公共字段。
  */
 enum class VisionProvider(val key: String, val title: String, val endpoint: String) {
     DeepSeek("deepseek", "DeepSeek", "https://api.deepseek.com/beta/chat/completions"),
@@ -13,7 +13,11 @@ enum class VisionProvider(val key: String, val title: String, val endpoint: Stri
     }
 }
 
-enum class VisionModel(
+/**
+ * 内置模型清单。id 就是请求体里的 model 字段，
+ * 与 iOS 版保持同一份清单，换模型两端一起换。
+ */
+enum class BuiltinModel(
     val id: String,
     val title: String,
     val provider: VisionProvider,
@@ -29,11 +33,118 @@ enum class VisionModel(
     Qwen435BA3B("qwen4-35b-a3b", "通义千问 4 35B A3B", VisionProvider.Bailian),
     Qwen37Flash("qwen3.7-flash-2026-07-15", "通义千问 3.7 Flash", VisionProvider.Bailian);
 
-    val streaming: Boolean get() = provider == VisionProvider.Bailian
+    companion object {
+        val default: BuiltinModel = DeepSeekFlash
+        fun of(id: String?): BuiltinModel? = entries.firstOrNull { it.id == id }
+        fun byProvider(p: VisionProvider): List<BuiltinModel> = entries.filter { it.provider == p }
+    }
+}
+
+/**
+ * 用户自己添加的供应商：一个供应商对应一个模型，不做多模型嵌套。
+ *
+ * 只允许 OpenAI 兼容接口。请求体只发公共字段（model / max_tokens / messages /
+ * tools / tool_choice），不塞任何厂商私有参数——中转网关对多余字段会直接 400，
+ * 而各家网关的思考开关字段名根本不统一，猜错一次就是整笔识别失败。
+ * 思考与否由模型自己在服务端决定，客户端只管把 max_tokens 和超时给够。
+ */
+data class CustomProvider(
+    val id: String,
+    val name: String,
+    val baseUrl: String,
+    val model: String,
+    /** 会思考的模型：多给 token、多等一会儿。不影响请求体 */
+    val thinking: Boolean = true
+) {
+    /** 用户可能填到 /v1，也可能填完整的 /v1/chat/completions，统一补齐 */
+    val endpoint: String get() = endpointOf(baseUrl)
 
     companion object {
-        val default: VisionModel = DeepSeekFlash
-        fun of(id: String?): VisionModel = entries.firstOrNull { it.id == id } ?: default
-        fun byProvider(p: VisionProvider): List<VisionModel> = entries.filter { it.provider == p }
+        fun endpointOf(baseUrl: String): String {
+            val u = baseUrl.trim().trimEnd('/')
+            if (u.isEmpty()) return ""
+            return if (u.endsWith("/chat/completions")) u else "$u/chat/completions"
+        }
+
+        /** 地址得像个 http(s) 链接，模型名不能空，否则发出去也是白跑一趟 */
+        fun isValid(name: String, baseUrl: String, model: String): Boolean =
+            name.isNotBlank() && model.isNotBlank() &&
+                (baseUrl.trim().startsWith("https://") || baseUrl.trim().startsWith("http://"))
+    }
+}
+
+/**
+ * 识别目标：内置模型，或者用户自己加的供应商。
+ *
+ * [key] 是存进 Prefs 的标识。内置沿用模型 id（老数据不用迁移），
+ * 自定义是 `custom:<id>`，和内置不会撞。
+ */
+sealed class VisionModel {
+
+    abstract val key: String
+    abstract val title: String
+
+    /** 同一个供应商共用一个 Key */
+    abstract val supplierKey: String
+    abstract val supplierTitle: String
+
+    /** 请求体里的 model 字段 */
+    abstract val modelId: String
+
+    /** 完整的 chat/completions 地址 */
+    abstract val endpoint: String
+
+    open val thinking: Boolean get() = false
+    open val streaming: Boolean get() = false
+    open val flavor: Flavor get() = Flavor.OpenAI
+
+    /** 请求体要带哪家的私有字段 */
+    enum class Flavor { DeepSeek, Bailian, OpenAI }
+
+    data class Builtin(val model: BuiltinModel) : VisionModel() {
+        override val key: String get() = model.id
+        override val title: String get() = model.title
+        override val supplierKey: String get() = model.provider.key
+        override val supplierTitle: String get() = model.provider.title
+        override val modelId: String get() = model.id
+        override val endpoint: String get() = model.provider.endpoint
+        override val thinking: Boolean get() = model.thinking
+        override val streaming: Boolean get() = model.provider == VisionProvider.Bailian
+        override val flavor: Flavor
+            get() = when (model.provider) {
+                VisionProvider.DeepSeek -> Flavor.DeepSeek
+                VisionProvider.Bailian -> Flavor.Bailian
+            }
+    }
+
+    data class Custom(val provider: CustomProvider) : VisionModel() {
+        override val key: String get() = "custom:${provider.id}"
+        override val title: String get() = provider.model
+        override val supplierKey: String get() = key
+        override val supplierTitle: String get() = provider.name
+        override val modelId: String get() = provider.model
+        override val endpoint: String get() = provider.endpoint
+        override val thinking: Boolean get() = provider.thinking
+        override val streaming: Boolean get() = false
+        override val flavor: Flavor get() = Flavor.OpenAI
+    }
+
+    companion object {
+        val default: VisionModel = Builtin(BuiltinModel.default)
+
+        fun builtin(model: BuiltinModel): VisionModel = Builtin(model)
+
+        /** 认不出来的 key 一律回落到默认模型，不让一条脏数据把识别锁死 */
+        fun of(key: String?, customs: List<CustomProvider> = emptyList()): VisionModel {
+            val k = key?.trim().orEmpty()
+            if (k.startsWith(CUSTOM_PREFIX)) {
+                val id = k.removePrefix(CUSTOM_PREFIX)
+                customs.firstOrNull { it.id == id }?.let { return Custom(it) }
+                return default
+            }
+            return BuiltinModel.of(k)?.let { Builtin(it) } ?: default
+        }
+
+        const val CUSTOM_PREFIX = "custom:"
     }
 }

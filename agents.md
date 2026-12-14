@@ -171,6 +171,8 @@ keytool -list -v -keystore android/app/local.keystore -alias qingji | grep SHA1
 - 轻记取得截图后只在内存里处理：取帧 → 压成 JPEG → 发给你自己配的模型服务商 → 解析 → 立刻丢弃。**不要落盘、不要写相册**，也不要在识别完再删文件
 - 发出去的图统一**长边 1600、JPEG 82**：悬浮球走 `ScreenCapture.finish`，相册走 `ScreenshotIntake.shrink`，两条路必须是同一个口径。相册那条别用 `inSampleSize` 按 2 的幂砍到 1600 以下——1220×2712 会被砍成 610×1356，金额和时间这些小字糊掉，模型就开始漏字段
 - 模型清单与提示词只有一份（`recognize/VisionModel`、`recognize/VisionPrompt`），与 iOS 端保持一致；改分类口径要同时改 `CategoryRules`
+- 自定义供应商（`recognize/VisionModel` 的 `CustomProvider`）只允许 OpenAI 兼容接口：请求体只发 `model` / `max_tokens` / `messages` / `tools` / `tool_choice`，**不许塞任何厂商私有参数**（`enable_thinking`、`thinking`、`reasoning_effort` 这类字段名各家不统一，中转网关对多余字段直接 400），也一律非流式。思考由服务端自己决定，客户端只负责把 token 上限和超时给够
+- 用户自己填的 Key 按供应商存（`key_<supplierKey>`）。自定义供应商的标识是 `custom:<id>`，与内置模型 id 不会撞；删供应商时那条 Key 一起清掉
 - 视觉模型的返回值必须过 `VisionMapping` 校验：字段多了少了、分类不在表里、金额为 0，一律当识别失败，不许兜底猜
 - 红包、优惠券、立减这类**没有实际走账**的抵扣，由模型分别填 `amount_cents`（页面总额）和 `deduct_cents`（抵扣合计），客户端做减法。别指望模型自己判断「这个数是不是已经扣过了」；净额 ≤ 0 或抵扣出现在收入、转账上，整笔作废
 - **查重只有一套口径**（`data/Dedup`）：身份 = 方向 + 金额 + 归一后的商户 + 截图上的交易时间。同一笔被识别两次，算出来的身份必须一样，所以**不要用「记录时刻」做身份**；没有确切交易时间时才退化成 30 分钟窗口

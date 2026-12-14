@@ -54,7 +54,7 @@ object VisionClient {
     }
 
     private fun request(model: VisionModel, key: String): HttpURLConnection {
-        val conn = URL(model.provider.endpoint).openConnection() as HttpURLConnection
+        val conn = URL(model.endpoint).openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
         conn.doOutput = true
         conn.connectTimeout = 15_000
@@ -89,22 +89,25 @@ object VisionClient {
             .put("function", JSONObject().put("name", VisionPrompt.TOOL))
 
         return JSONObject()
-            .put("model", model.id)
+            .put("model", model.modelId)
             .put("max_tokens", if (model.thinking) MAX_TOKENS_THINKING else MAX_TOKENS)
             .put("messages", messages)
             .put("tools", tools)
             .put("tool_choice", choice)
             .apply {
-                when (model.provider) {
-                    VisionProvider.DeepSeek -> {
+                when (model.flavor) {
+                    VisionModel.Flavor.DeepSeek -> {
                         put("temperature", 0)
                         put("thinking", JSONObject().put("type", "disabled"))
                     }
-                    VisionProvider.Bailian -> {
+                    VisionModel.Flavor.Bailian -> {
                         // 百炼只有在 stream=true 时才稳定吐出 tool_calls
                         put("enable_thinking", model.thinking)
                         put("stream", true)
                     }
+                    // 自定义供应商只发公共字段。中转网关对多余字段直接 400，
+                    // 思考开关各家字段名不统一，交给服务端默认
+                    VisionModel.Flavor.OpenAI -> Unit
                 }
             }
             .toString()
@@ -235,8 +238,8 @@ object VisionClient {
     }
 
     private fun errorFor(code: Int, model: VisionModel): VisionException = when (code) {
-        400, 404 -> VisionException.ModelUnavailable(model.id)
-        401, 403 -> VisionException.Credentials(model.provider)
+        400, 404 -> VisionException.ModelUnavailable(model.modelId)
+        401, 403 -> VisionException.Credentials(model.supplierTitle)
         402 -> VisionException.Balance
         429 -> VisionException.RateLimited
         else -> VisionException.Service
@@ -254,6 +257,6 @@ sealed class VisionException(message: String) : Exception(message) {
     object CaptureFailed : VisionException("截屏失败，再点一次悬浮球试试。")
     object CaptureNeedsPermission : VisionException("还没有截屏权限。去「设置 → 截图识别」里授权一次。")
     class ModelUnavailable(id: String) : VisionException("服务商不接受 $id 的请求，换个模型试试。")
-    class Credentials(provider: VisionProvider) :
-        VisionException("${provider.title} 的 API Key 无效，或者这个 Key 没有模型权限。")
+    class Credentials(supplier: String) :
+        VisionException("$supplier 的 API Key 无效，或者这个 Key 没有模型权限。")
 }

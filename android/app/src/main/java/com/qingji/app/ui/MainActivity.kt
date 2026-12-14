@@ -253,15 +253,15 @@ private fun Root(seed: DraftSeed?, sharedScreenshot: Uri?, onShareHandled: () ->
     }
 
     if (sharedScreenshot != null && !showVisionSettings && !sheetOpen && duplicate == null && !recognizing) {
-        val provider = App.prefs.visionModel.provider
-        val hasKey = App.prefs.hasKey(provider)
+        val visionModel = App.prefs.visionModel
+        val hasKey = App.prefs.hasKey(visionModel)
         AlertDialog(
             onDismissRequest = onShareHandled,
             title = { Text("识别这张截图？") },
             text = {
                 Text(
-                    if (hasKey) "这张图会发送给${provider.title}识别。"
-                    else "先填写${provider.title}的 API Key，再识别这张截图。"
+                    if (hasKey) "这张图会发送给${visionModel.supplierTitle}识别。"
+                    else "先填写${visionModel.supplierTitle}的 API Key，再识别这张截图。"
                 )
             },
             dismissButton = { TextButton(onClick = onShareHandled) { Text("取消") } },

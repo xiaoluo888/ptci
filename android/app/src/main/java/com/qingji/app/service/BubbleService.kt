@@ -218,7 +218,7 @@ class BubbleService : Service() {
         val pkg = currentPkg
         val service = PayAccessibilityService.instance
         val visionOn = App.prefs.visionOn
-        val keyMissing = visionOn && !App.prefs.hasKey(App.prefs.visionModel.provider)
+        val keyMissing = visionOn && !App.prefs.hasKey(App.prefs.visionModel)
         if (service != null) {
             if (visionOn && !keyMissing && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 recognizeByScreenshot(service, pkg)
@@ -256,7 +256,7 @@ class BubbleService : Service() {
                 mainHandler.post { showCard(CardState.Loading) }
 
                 val model = App.prefs.visionModel
-                val key = App.prefs.apiKey(model.provider)
+                val key = App.prefs.apiKey(model.supplierKey)
                 if (key.isEmpty()) {
                     fail(VisionException.MissingKey.message ?: "还没填 API Key。")
                     return@launch

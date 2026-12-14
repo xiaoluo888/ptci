@@ -42,7 +42,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,12 +53,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.qingji.app.BuildConfig
 import com.qingji.app.App
+import com.qingji.app.recognize.BuiltinModel
+import com.qingji.app.recognize.CustomProvider
 import com.qingji.app.recognize.VisionModel
 import com.qingji.app.recognize.VisionProvider
 import com.qingji.app.service.BubbleService
@@ -120,10 +122,10 @@ fun SettingsScreen(
                 App.prefs.visionOn = enabled
             }
             Divider()
-            val keyStatus = if (App.prefs.hasKey(model.provider)) "" else " · 未填写 API Key"
+            val keyStatus = if (App.prefs.hasKey(model)) "" else " · 未填写 API Key"
             LinkRow(
                 title = "识别模型",
-                desc = "${model.provider.title} · ${model.title}$keyStatus",
+                desc = "${model.supplierTitle} · ${model.title}$keyStatus",
                 onClick = onConfigureVision
             )
         }
@@ -326,17 +328,53 @@ fun SettingsScreen(
     }
 }
 
+/** 服务商下拉里的一项：内置服务商，或用户自己加的供应商 */
+private data class SupplierOption(
+    val key: String,
+    val title: String,
+    val models: List<VisionModel>,
+    val custom: CustomProvider?
+)
+
 @Composable
 internal fun VisionSettingsScreen(onClose: () -> Unit) {
-    val initialModel = remember { App.prefs.visionModel }
-    var provider by remember { mutableStateOf(initialModel.provider) }
-    val selectedModels = remember { mutableStateMapOf(initialModel.provider to initialModel) }
-    val models = VisionModel.byProvider(provider)
-    val model = selectedModels[provider] ?: models.first()
-    var apiKey by remember(provider) { mutableStateOf("") }
-    var removeKey by remember(provider) { mutableStateOf(false) }
-    var thinkingAllowed by remember(model) { mutableStateOf(model == initialModel) }
-    val hasKey = App.prefs.hasKey(provider)
+    val prefs = App.prefs
+    val initial = remember { prefs.visionModel }
+    var customs by remember { mutableStateOf(prefs.customProviders) }
+    var supplierKey by remember { mutableStateOf(initial.supplierKey) }
+    var modelKey by remember { mutableStateOf(initial.key) }
+    var apiKey by remember(supplierKey) { mutableStateOf("") }
+    var removeKey by remember(supplierKey) { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<CustomProvider?>(null) }
+    var deleting by remember { mutableStateOf<CustomProvider?>(null) }
+
+    val suppliers = remember(customs) {
+        buildList {
+            VisionProvider.entries.forEach { p ->
+                add(
+                    SupplierOption(
+                        key = p.key,
+                        title = p.title,
+                        models = BuiltinModel.byProvider(p).map { VisionModel.Builtin(it) },
+                        custom = null
+                    )
+                )
+            }
+            customs.forEach { c ->
+                val target = VisionModel.Custom(c)
+                add(SupplierOption(target.supplierKey, c.name, listOf(target), c))
+            }
+        }
+    }
+    // 供应商被删掉时 supplierKey 会失效，回落到第一个，不让界面空掉
+    val supplier = suppliers.firstOrNull { it.key == supplierKey } ?: suppliers.first()
+    val models = supplier.models
+    val model = models.firstOrNull { it.key == modelKey } ?: models.first()
+    val hasKey = prefs.apiKey(supplier.key).isNotEmpty()
+    // 内置的强制思考模型要用户确认一次才允许保存；自定义的思考由服务端决定，不用管
+    val needsThinking = model is VisionModel.Builtin && model.thinking
+    var thinkingAllowed by remember(model) { mutableStateOf(model == initial) }
 
     BackHandler(onBack = onClose)
 
@@ -363,13 +401,13 @@ internal fun VisionSettingsScreen(onClose: () -> Unit) {
             TextButton(
                 onClick = {
                     when {
-                        removeKey -> App.prefs.setApiKey(provider, "")
-                        apiKey.isNotBlank() -> App.prefs.setApiKey(provider, apiKey)
+                        removeKey -> prefs.setApiKey(supplier.key, "")
+                        apiKey.isNotBlank() -> prefs.setApiKey(supplier.key, apiKey)
                     }
-                    App.prefs.visionModel = model
+                    prefs.visionModel = model
                     onClose()
                 },
-                enabled = !model.thinking || thinkingAllowed,
+                enabled = !needsThinking || thinkingAllowed,
                 modifier = Modifier.align(Alignment.CenterEnd)
             ) {
                 Text("保存")
@@ -379,16 +417,46 @@ internal fun VisionSettingsScreen(onClose: () -> Unit) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             SectionTitle("识别服务")
             Card {
-                VisionChoiceRow("服务商", VisionProvider.entries, provider, { it.title }) {
-                    provider = it
+                VisionChoiceRow("服务商", suppliers, supplier, { it.title }) {
+                    supplierKey = it.key
                 }
                 Divider()
                 VisionChoiceRow("模型", models, model, { it.title }) {
-                    selectedModels[provider] = it
+                    modelKey = it.key
+                }
+                Divider()
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { adding = true }
+                        .heightIn(min = 50.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("添加自定义供应商", fontSize = 14.sp, color = C.accent)
                 }
             }
 
-            SectionTitle("${provider.title} API Key")
+            if (supplier.custom != null) {
+                SectionTitle("这个供应商")
+                Card {
+                    LinkRow(
+                        "编辑「${supplier.custom.name}」",
+                        "${supplier.custom.baseUrl} · ${supplier.custom.model}"
+                    ) { editing = supplier.custom }
+                    Divider()
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { deleting = supplier.custom }
+                            .padding(vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("删除这个供应商", fontSize = 13.5.sp, color = C.warn)
+                    }
+                }
+            }
+
+            SectionTitle("${supplier.title} API Key")
             Card {
                 OutlinedTextField(
                     value = apiKey,
@@ -422,7 +490,7 @@ internal fun VisionSettingsScreen(onClose: () -> Unit) {
                 }
             }
 
-            if (model.thinking) {
+            if (needsThinking) {
                 SectionTitle("思考模式")
                 Card {
                     SwitchRow("开启思考", "GLM-5.4 需要开启思考才能识别账单", thinkingAllowed) {
@@ -432,7 +500,12 @@ internal fun VisionSettingsScreen(onClose: () -> Unit) {
             }
 
             Text(
-                "Key 只保存在本机。识别时，付款截图会发给${provider.title}。",
+                if (supplier.custom != null) {
+                    "Key 只保存在本机。识别时，付款截图会发到${supplier.custom.baseUrl}。\n" +
+                        "自定义供应商只发 OpenAI 公共字段，不带任何厂商私有参数，思考由模型自己在服务端决定。"
+                } else {
+                    "Key 只保存在本机。识别时，付款截图会发给${supplier.title}。"
+                },
                 modifier = Modifier.padding(start = 24.dp, top = 12.dp, end = 24.dp),
                 fontSize = 12.sp,
                 color = C.ink2,
@@ -440,6 +513,138 @@ internal fun VisionSettingsScreen(onClose: () -> Unit) {
             )
         }
     }
+
+    if (adding || editing != null) {
+        CustomProviderDialog(
+            initial = editing,
+            onDismiss = {
+                adding = false
+                editing = null
+            },
+            onSave = { provider, key ->
+                prefs.saveCustomProvider(provider)
+                if (key.isNotBlank()) prefs.setApiKey(VisionModel.Custom(provider).supplierKey, key)
+                customs = prefs.customProviders
+                supplierKey = VisionModel.Custom(provider).supplierKey
+                modelKey = VisionModel.Custom(provider).key
+                adding = false
+                editing = null
+            }
+        )
+    }
+
+    deleting?.let { victim ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            confirmButton = {
+                TextButton(onClick = {
+                    prefs.removeCustomProvider(victim.id)
+                    customs = prefs.customProviders
+                    if (supplierKey == VisionModel.Custom(victim).supplierKey) {
+                        supplierKey = VisionProvider.DeepSeek.key
+                        modelKey = VisionModel.default.key
+                    }
+                    deleting = null
+                }) { Text("删除", color = C.warn) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleting = null }) { Text("算了", color = C.ink2) }
+            },
+            title = { Text("删除「${victim.name}」？", fontSize = 16.sp) },
+            text = {
+                Text(
+                    "供应商配置和它的 API Key 会一起删掉，重新加回来要再填一次。",
+                    fontSize = 13.sp,
+                    color = C.ink2
+                )
+            },
+            containerColor = C.surface
+        )
+    }
+}
+
+/** 添加/编辑自定义供应商。一个供应商只带一个模型，够用且不用做嵌套管理。 */
+@Composable
+private fun CustomProviderDialog(
+    initial: CustomProvider?,
+    onDismiss: () -> Unit,
+    onSave: (CustomProvider, String) -> Unit
+) {
+    var name by remember { mutableStateOf(initial?.name.orEmpty()) }
+    var url by remember { mutableStateOf(initial?.baseUrl.orEmpty()) }
+    var model by remember { mutableStateOf(initial?.model.orEmpty()) }
+    var key by remember { mutableStateOf("") }
+    var thinking by remember { mutableStateOf(initial?.thinking ?: true) }
+    val ok = CustomProvider.isValid(name, url, model)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "添加供应商" else "编辑供应商", fontSize = 16.sp) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                DialogField("名称", name, "比如「第三方」") { name = it }
+                DialogField("接口地址", url, "https://api.example.com/v1", KeyboardType.Uri) { url = it }
+                DialogField("模型名", model, "gpt-6.2-sol") { model = it }
+                DialogField(
+                    "API Key",
+                    key,
+                    if (initial == null) "sk-..." else "留空则不修改",
+                    KeyboardType.Password,
+                    password = true
+                ) { key = it }
+                SwitchRow("会思考的模型", "多给 token、多等一会儿", thinking) { thinking = it }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "只支持 OpenAI 兼容接口。地址填到 /v1 就行，轻记自己补 /chat/completions。",
+                    fontSize = 11.sp,
+                    color = C.ink3,
+                    lineHeight = 16.sp
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onSave(
+                        CustomProvider(
+                            id = initial?.id ?: "c${System.currentTimeMillis()}",
+                            name = name.trim(),
+                            baseUrl = url.trim(),
+                            model = model.trim(),
+                            thinking = thinking
+                        ),
+                        key
+                    )
+                },
+                enabled = ok
+            ) { Text("保存") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消", color = C.ink2) }
+        },
+        containerColor = C.surface
+    )
+}
+
+@Composable
+private fun DialogField(
+    label: String,
+    value: String,
+    placeholder: String,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    password: Boolean = false,
+    onChange: (String) -> Unit
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        singleLine = true,
+        label = { Text(label, fontSize = 12.sp) },
+        placeholder = { Text(placeholder, fontSize = 13.sp, color = C.ink3) },
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+    )
 }
 
 @Composable

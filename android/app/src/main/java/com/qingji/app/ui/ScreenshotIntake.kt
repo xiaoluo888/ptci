@@ -25,7 +25,7 @@ private const val MAX_EDGE = 1600
 
 suspend fun intakeScreenshot(ctx: Context, uri: Uri): IntakeResult = withContext(Dispatchers.IO) {
     val model = App.prefs.visionModel
-    val key = App.prefs.apiKey(model.provider)
+    val key = App.prefs.apiKey(model.supplierKey)
     if (key.isEmpty()) return@withContext IntakeResult.Notice(VisionException.MissingKey.message!!)
 
     val jpeg = try {

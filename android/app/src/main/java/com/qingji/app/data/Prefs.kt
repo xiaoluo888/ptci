@@ -1,8 +1,10 @@
 package com.qingji.app.data
 
 import android.content.Context
+import com.qingji.app.recognize.CustomProvider
 import com.qingji.app.recognize.VisionModel
-import com.qingji.app.recognize.VisionProvider
+import org.json.JSONArray
+import org.json.JSONObject
 
 class Prefs(context: Context) {
 
@@ -22,22 +24,83 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putBoolean("vision_on", v).apply()
 
     var visionModel: VisionModel
-        get() = VisionModel.of(sp.getString("vision_model", null))
-        set(v) = sp.edit().putString("vision_model", v.id).apply()
+        get() = VisionModel.of(sp.getString("vision_model", null), customProviders)
+        set(v) = sp.edit().putString("vision_model", v.key).apply()
+
+    /**
+     * 用户自己加的供应商，存成一段 JSON。
+     * 供应商被删掉时，它那条 Key 一起清掉，别留一堆没人用的字符串。
+     */
+    val customProviders: List<CustomProvider>
+        get() {
+            val raw = sp.getString("custom_providers", null) ?: return emptyList()
+            val arr = try {
+                JSONArray(raw)
+            } catch (_: Exception) {
+                return emptyList()
+            }
+            return (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val id = o.optString("id")
+                val name = o.optString("name")
+                val url = o.optString("base_url")
+                val model = o.optString("model")
+                if (id.isEmpty() || !CustomProvider.isValid(name, url, model)) return@mapNotNull null
+                CustomProvider(
+                    id = id,
+                    name = name,
+                    baseUrl = url,
+                    model = model,
+                    thinking = o.optBoolean("thinking", true)
+                )
+            }
+        }
+
+    fun saveCustomProvider(provider: CustomProvider) {
+        val list = customProviders.toMutableList()
+        val at = list.indexOfFirst { it.id == provider.id }
+        if (at >= 0) list[at] = provider else list.add(provider)
+        sp.edit().putString("custom_providers", encode(list)).apply()
+    }
+
+    fun removeCustomProvider(id: String) {
+        val list = customProviders.filterNot { it.id == id }
+        sp.edit()
+            .putString("custom_providers", encode(list))
+            .remove("key_${VisionModel.CUSTOM_PREFIX}$id")
+            .apply()
+    }
+
+    private fun encode(list: List<CustomProvider>): String {
+        val arr = JSONArray()
+        list.forEach { p ->
+            arr.put(
+                JSONObject()
+                    .put("id", p.id)
+                    .put("name", p.name)
+                    .put("base_url", p.baseUrl)
+                    .put("model", p.model)
+                    .put("thinking", p.thinking)
+            )
+        }
+        return arr.toString()
+    }
 
     /**
      * API Key 存在应用私有目录里（allowBackup=false，别的应用读不到）。
      * 没上 EncryptedSharedPreferences：多引一个加密库就要多一份初始化失败的风险，
      * 而这里防的是「别的 App 偷看」，私有目录已经够用。
+     *
+     * 按供应商存（[VisionModel.supplierKey]），同一家的几个模型共用一个 Key。
      */
-    fun apiKey(provider: VisionProvider): String =
-        sp.getString("key_${provider.key}", "").orEmpty()
+    fun apiKey(supplierKey: String): String =
+        sp.getString("key_$supplierKey", "").orEmpty()
 
-    fun setApiKey(provider: VisionProvider, key: String) {
-        sp.edit().putString("key_${provider.key}", key.trim()).apply()
+    fun setApiKey(supplierKey: String, key: String) {
+        sp.edit().putString("key_$supplierKey", key.trim()).apply()
     }
 
-    fun hasKey(provider: VisionProvider): Boolean = apiKey(provider).isNotEmpty()
+    fun hasKey(model: VisionModel): Boolean = apiKey(model.supplierKey).isNotEmpty()
 
     var onlyPayApps: Boolean
         get() = sp.getBoolean("only_pay_apps", true)
