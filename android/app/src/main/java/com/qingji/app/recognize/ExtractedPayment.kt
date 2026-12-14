@@ -1,5 +1,7 @@
 package com.qingji.app.recognize
 
+import java.time.LocalDate
+
 /**
  * 一笔交易的种类。取值与模型 schema 里的 enum 完全一致，
  * 只加不改：老版本模型返回的值必须永远能解析出来。
@@ -46,7 +48,8 @@ data class Recognized(
     val income: Boolean,
     val merchant: String,
     val category: String,
-    val paidAt: Long?
+    val paidAt: Long?,
+    val dateOnly: LocalDate? = null
 ) {
     /** 本人账户之间的划转不进收支，只提示一句 */
     val isInternalTransfer: Boolean get() = kind == PaymentKind.InternalTransfer

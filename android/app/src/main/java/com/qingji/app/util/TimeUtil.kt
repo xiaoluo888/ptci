@@ -56,7 +56,7 @@ object TimeUtil {
         return if (rel.isEmpty()) md else "$rel · $md"
     }
 
-    fun endOfDay(ts: Long): Long = startOfDay(ts) + 24 * 3600_000L
+    fun endOfDay(ts: Long): Long = dateOf(ts).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
     fun startOfWeek(ts: Long): Long {
         val d = Instant.ofEpochMilli(ts).atZone(zone).toLocalDate()

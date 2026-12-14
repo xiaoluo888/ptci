@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qingji.app.App
+import com.qingji.app.data.Dedup
 import com.qingji.app.data.Tx
 import com.qingji.app.ui.components.DonutChart
 import com.qingji.app.ui.theme.C
@@ -385,9 +386,10 @@ private fun TxRow(tx: Tx, onClick: () -> Unit) {
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(2.dp))
+            val detail = if (tx.merchant.isBlank()) tx.source else "${tx.category} · ${tx.source}"
             Text(
-                if (tx.merchant.isBlank()) "${tx.source} · ${TimeUtil.timeLabel(tx.ts)}"
-                else "${tx.category} · ${tx.source} · ${TimeUtil.timeLabel(tx.ts)}",
+                if (tx.fingerprint.isNotEmpty() && Dedup.isDateOnly(tx.fingerprint)) detail
+                else "$detail · ${TimeUtil.timeLabel(tx.ts)}",
                 fontSize = 10.5.sp,
                 color = C.ink3,
                 maxLines = 1,

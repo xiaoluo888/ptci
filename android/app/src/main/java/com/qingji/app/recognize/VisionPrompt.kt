@@ -34,7 +34,7 @@ object VisionPrompt {
             例：一共 7.50 元，其中 0.20 元用了红包，退款页只写「退款金额 ¥7.50」——amount_cents 填 750，deduct_cents 填 20，账本只记实际退回的 7.30 元。
             例：付款页写「实付款 ¥7.30」，下面另列「红包 ¥0.20」——amount_cents 填 730，deduct_cents 填 0。
             不要从余额、折扣、奖励、积分、额度或广告取数。无法确认该类型对应的金额时两个都填 0。
-            merchant 填屏幕上的商家或交易对方，缺失填 null。paid_at 填这笔事件的完整日期和时分秒（yyyy-MM-dd HH:mm:ss），没有完整时间填 null。收款和退款的时间不能用原转账或原付款时间代替。
+            merchant 填屏幕上的商家或交易对方，缺失填 null。paid_at 填这笔事件的完整日期和时分秒（yyyy-MM-dd HH:mm:ss）；年月日明确但时间不完整时只填 yyyy-MM-dd，不补零、不猜时间。年月日不完整填 null。收款和退款的时间不能用原转账或原付款时间代替。
             支出分类只能用：$expense。
             收入分类只能用：$income。incoming_transfer 固定填转账，refund 固定填退款，本人划转填 null。
             确认金额后，expense 和 income 必须填一个允许的分类，实在无法确定用途就明确填其他。
