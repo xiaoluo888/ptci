@@ -35,6 +35,7 @@ import com.qingji.app.recognize.Recognized
 import com.qingji.app.recognize.VisionClient
 import com.qingji.app.recognize.VisionException
 import com.qingji.app.recognize.VisionMapping
+import com.qingji.app.recognize.VisionModel
 import com.qingji.app.ui.CardDraft
 import com.qingji.app.ui.CardState
 import com.qingji.app.ui.ConfirmCardHost
@@ -218,16 +219,19 @@ class BubbleService : Service() {
         val pkg = currentPkg
         val service = PayAccessibilityService.instance
         val visionOn = App.prefs.visionOn
-        val keyMissing = visionOn && !App.prefs.hasKey(App.prefs.visionModel)
+        val model = if (visionOn) App.prefs.visionModel else null
+        val keyMissing = visionOn && !App.prefs.hasKey(model)
         if (service != null) {
-            if (visionOn && !keyMissing && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                recognizeByScreenshot(service, pkg)
+            if (model != null && !keyMissing && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                recognizeByScreenshot(service, pkg, model)
             } else {
                 readByText(service, pkg)
             }
             return
         }
-        val message = if (keyMissing) {
+        val message = if (visionOn && model == null) {
+            VisionException.MissingModel.message!!
+        } else if (keyMissing) {
             "先在「设置 → 识别模型」填好 API Key，再把系统截图分享到轻记。"
         } else {
             "可以用手机自带的截图，再点「分享」发给轻记识别。点球直接截图需要开启无障碍。"
@@ -235,7 +239,7 @@ class BubbleService : Service() {
         showCard(CardState.Failed(message))
     }
 
-    private fun recognizeByScreenshot(service: PayAccessibilityService, pkg: String) {
+    private fun recognizeByScreenshot(service: PayAccessibilityService, pkg: String, model: VisionModel) {
         dismissCard()
         busy = true
         App.scope.launch {
@@ -255,8 +259,11 @@ class BubbleService : Service() {
 
                 mainHandler.post { showCard(CardState.Loading) }
 
-                val model = App.prefs.visionModel
-                val key = App.prefs.apiKey(model.supplierKey)
+                if (model != App.prefs.visionModel) {
+                    fail("识别设置已更改，请重新点一次悬浮球。")
+                    return@launch
+                }
+                val key = App.prefs.apiKey(model)
                 if (key.isEmpty()) {
                     fail(VisionException.MissingKey.message ?: "还没填 API Key。")
                     return@launch

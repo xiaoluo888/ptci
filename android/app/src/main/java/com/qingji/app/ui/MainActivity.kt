@@ -260,8 +260,11 @@ private fun Root(seed: DraftSeed?, sharedScreenshot: Uri?, onShareHandled: () ->
             title = { Text("识别这张截图？") },
             text = {
                 Text(
-                    if (hasKey) "这张图会发送给${visionModel.supplierTitle}识别。"
-                    else "先填写${visionModel.supplierTitle}的 API Key，再识别这张截图。"
+                    when {
+                        visionModel == null -> "请先选择识别服务商，再识别这张截图。"
+                        hasKey -> "这张图会发送给${visionModel.supplierTitle}识别。"
+                        else -> "先填写${visionModel.supplierTitle}的 API Key，再识别这张截图。"
+                    }
                 )
             },
             dismissButton = { TextButton(onClick = onShareHandled) { Text("取消") } },

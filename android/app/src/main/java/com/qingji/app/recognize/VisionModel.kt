@@ -1,5 +1,8 @@
 package com.qingji.app.recognize
 
+import java.net.URI
+import java.net.URISyntaxException
+
 /**
  * 内置服务商。只有内置服务商才有厂商私有的参数适配（见 [VisionModel.Flavor]），
  * 用户自己加的供应商一律走 OpenAI 公共字段。
@@ -59,17 +62,38 @@ data class CustomProvider(
     /** 用户可能填到 /v1，也可能填完整的 /v1/chat/completions，统一补齐 */
     val endpoint: String get() = endpointOf(baseUrl)
 
+    fun sameOrigin(other: CustomProvider): Boolean {
+        val current = parseUrl(baseUrl) ?: return false
+        val target = parseUrl(other.baseUrl) ?: return false
+        return current.host.equals(target.host, ignoreCase = true) &&
+            current.effectivePort == target.effectivePort
+    }
+
     companion object {
-        fun endpointOf(baseUrl: String): String {
-            val u = baseUrl.trim().trimEnd('/')
-            if (u.isEmpty()) return ""
-            return if (u.endsWith("/chat/completions")) u else "$u/chat/completions"
+        private val URI.effectivePort: Int get() = if (port == -1) 443 else port
+
+        private fun parseUrl(baseUrl: String): URI? {
+            val uri = try {
+                URI(baseUrl.trim())
+            } catch (_: URISyntaxException) {
+                return null
+            }
+            return uri.takeIf {
+                it.scheme.equals("https", ignoreCase = true) && !it.host.isNullOrBlank() &&
+                    it.rawUserInfo == null && it.rawQuery == null && it.rawFragment == null &&
+                    !it.rawAuthority.endsWith(':') && it.effectivePort in 1..65535
+            }
         }
 
-        /** 地址得像个 http(s) 链接，模型名不能空，否则发出去也是白跑一趟 */
+        fun endpointOf(baseUrl: String): String {
+            val uri = parseUrl(baseUrl) ?: return ""
+            val path = uri.rawPath.trimEnd('/')
+            val suffix = if (path.endsWith("/chat/completions")) "" else "/chat/completions"
+            return "https://${uri.rawAuthority}$path$suffix"
+        }
+
         fun isValid(name: String, baseUrl: String, model: String): Boolean =
-            name.isNotBlank() && model.isNotBlank() &&
-                (baseUrl.trim().startsWith("https://") || baseUrl.trim().startsWith("http://"))
+            name.isNotBlank() && model.isNotBlank() && parseUrl(baseUrl) != null
     }
 }
 
@@ -118,7 +142,7 @@ sealed class VisionModel {
     }
 
     data class Custom(val provider: CustomProvider) : VisionModel() {
-        override val key: String get() = "custom:${provider.id}"
+        override val key: String get() = "$CUSTOM_PREFIX${provider.id}"
         override val title: String get() = provider.model
         override val supplierKey: String get() = key
         override val supplierTitle: String get() = provider.name
@@ -134,15 +158,13 @@ sealed class VisionModel {
 
         fun builtin(model: BuiltinModel): VisionModel = Builtin(model)
 
-        /** 认不出来的 key 一律回落到默认模型，不让一条脏数据把识别锁死 */
-        fun of(key: String?, customs: List<CustomProvider> = emptyList()): VisionModel {
-            val k = key?.trim().orEmpty()
-            if (k.startsWith(CUSTOM_PREFIX)) {
-                val id = k.removePrefix(CUSTOM_PREFIX)
-                customs.firstOrNull { it.id == id }?.let { return Custom(it) }
-                return default
+        fun of(key: String?, customs: List<CustomProvider> = emptyList()): VisionModel? {
+            val selected = key?.trim() ?: return default
+            if (selected.startsWith(CUSTOM_PREFIX)) {
+                val id = selected.removePrefix(CUSTOM_PREFIX)
+                return customs.firstOrNull { it.id == id }?.let { Custom(it) }
             }
-            return BuiltinModel.of(k)?.let { Builtin(it) } ?: default
+            return BuiltinModel.of(selected)?.let { Builtin(it) }
         }
 
         const val CUSTOM_PREFIX = "custom:"

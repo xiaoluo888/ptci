@@ -1,12 +1,14 @@
 package com.qingji.app.recognize
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 自定义供应商的边界：地址补齐、Key 归属、脏数据回落。
+ * 自定义供应商的边界：地址补齐、Key 归属、无效配置暂停识别。
  * 这些断言保证「用户填错一点」不会把识别锁死，也不会串到别人家的 Key 上。
  */
 class VisionModelTest {
@@ -43,9 +45,24 @@ class VisionModelTest {
     }
 
     @Test
-    fun `地址不是 http 的一律判无效`() {
-        assertFalse(CustomProvider.isValid("第三方", "api.example.com/v1", "gpt-6.2-sol"))
-        assertFalse(CustomProvider.isValid("第三方", "", "gpt-6.2-sol"))
+    fun `拒绝明文无效地址以及带凭据参数或片段的地址`() {
+        listOf(
+            "", "api.example.com/v1", "http://api.example.com/v1", "https://", "https:///v1",
+            "https://abc def", "https://user:pass@api.example.com/v1", "https://api.example.com:/v1",
+            "https://api.example.com:0", "https://api.example.com:65536", "https://api.example.com:bad",
+            "https://api.example.com/v1?version=2", "https://api.example.com/v1#path"
+        ).forEach { url ->
+            assertFalse(url, CustomProvider.isValid(third.name, url, third.model))
+            assertEquals(url, "", CustomProvider.endpointOf(url))
+        }
+    }
+
+    @Test
+    fun `自定义端口和编码后的路径保持不变`() {
+        assertEquals(
+            "https://api.example.com:8443/a%20b/v1/chat/completions",
+            CustomProvider.endpointOf("https://api.example.com:8443/a%20b/v1/")
+        )
     }
 
     @Test
@@ -67,11 +84,20 @@ class VisionModelTest {
 
     @Test
     fun `自定义供应商只发公共字段，且不走流式`() {
-        val model = VisionModel.Custom(third)
-        assertEquals(VisionModel.Flavor.OpenAI, model.flavor)
-        assertFalse(model.streaming)
-        // 会思考的模型只影响 token 上限和超时，不往请求体里塞参数
-        assertTrue(model.thinking)
+        for (thinking in listOf(true, false)) {
+            val model = VisionModel.Custom(third.copy(thinking = thinking))
+            assertFalse(model.streaming)
+            val body = JSONObject(VisionClient.buildBody(byteArrayOf(1, 2, 3), model))
+            assertEquals(
+                setOf("model", "max_tokens", "messages", "tools", "tool_choice"),
+                body.keys().asSequence().toSet()
+            )
+            assertEquals(third.model, body.getString("model"))
+            assertEquals(if (thinking) 2048 else 384, body.getInt("max_tokens"))
+            val image = body.getJSONArray("messages").getJSONObject(1).getJSONArray("content")
+                .getJSONObject(1).getJSONObject("image_url")
+            assertEquals("data:image/jpeg;base64,AQID", image.getString("url"))
+        }
     }
 
     @Test
@@ -82,15 +108,16 @@ class VisionModelTest {
     }
 
     @Test
-    fun `供应商被删掉后回落到默认模型，不把识别锁死`() {
-        assertEquals(VisionModel.default, VisionModel.of("custom:c1", emptyList()))
+    fun `供应商被删掉后不自动切到别家`() {
+        assertEquals(VisionModel.Custom(third), VisionModel.of("custom:c1", listOf(third)))
+        assertNull(VisionModel.of("custom:c1", emptyList()))
     }
 
     @Test
-    fun `脏数据回落到默认模型`() {
-        assertEquals(VisionModel.default, VisionModel.of("", emptyList()))
+    fun `只有首次使用才默认选内置模型`() {
+        assertNull(VisionModel.of("", emptyList()))
         assertEquals(VisionModel.default, VisionModel.of(null, emptyList()))
-        assertEquals(VisionModel.default, VisionModel.of("custom:", emptyList()))
-        assertEquals(VisionModel.default, VisionModel.of("gpt-6.2-sol", emptyList()))
+        assertNull(VisionModel.of("custom:", emptyList()))
+        assertNull(VisionModel.of("gpt-6.2-sol", emptyList()))
     }
 }

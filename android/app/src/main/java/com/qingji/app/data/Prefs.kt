@@ -1,14 +1,15 @@
 package com.qingji.app.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.qingji.app.recognize.CustomProvider
 import com.qingji.app.recognize.VisionModel
 import org.json.JSONArray
 import org.json.JSONObject
 
-class Prefs(context: Context) {
+class Prefs internal constructor(private val sp: SharedPreferences) {
 
-    private val sp = context.getSharedPreferences("qingji", Context.MODE_PRIVATE)
+    constructor(context: Context) : this(context.getSharedPreferences("qingji", Context.MODE_PRIVATE))
 
     var lastUpdateCheckMs: Long
         get() = sp.getLong("last_update_check", 0L)
@@ -23,9 +24,9 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("vision_on", true)
         set(v) = sp.edit().putBoolean("vision_on", v).apply()
 
-    var visionModel: VisionModel
+    @get:Synchronized
+    val visionModel: VisionModel?
         get() = VisionModel.of(sp.getString("vision_model", null), customProviders)
-        set(v) = sp.edit().putString("vision_model", v.key).apply()
 
     /**
      * 用户自己加的供应商，存成一段 JSON。
@@ -56,19 +57,32 @@ class Prefs(context: Context) {
             }
         }
 
-    fun saveCustomProvider(provider: CustomProvider) {
-        val list = customProviders.toMutableList()
-        val at = list.indexOfFirst { it.id == provider.id }
-        if (at >= 0) list[at] = provider else list.add(provider)
-        sp.edit().putString("custom_providers", encode(list)).apply()
-    }
-
-    fun removeCustomProvider(id: String) {
-        val list = customProviders.filterNot { it.id == id }
-        sp.edit()
-            .putString("custom_providers", encode(list))
-            .remove("key_${VisionModel.CUSTOM_PREFIX}$id")
-            .apply()
+    @Synchronized
+    fun saveVisionSettings(
+        providers: List<CustomProvider>,
+        selected: VisionModel?,
+        keyEdits: Map<String, String>
+    ) {
+        val editor = sp.edit()
+            .putString("custom_providers", encode(providers))
+            .putString("vision_model", selected?.key.orEmpty())
+        val previous = customProviders.associateBy { it.id }
+        val current = providers.associateBy { it.id }
+        for (id in previous.keys + current.keys) {
+            val old = previous[id]
+            val next = current[id]
+            if (old == null || next == null || !old.sameOrigin(next)) {
+                editor.remove("key_${VisionModel.CUSTOM_PREFIX}$id")
+            }
+        }
+        keyEdits.forEach { (supplier, key) ->
+            if (supplier.startsWith(VisionModel.CUSTOM_PREFIX) &&
+                supplier.removePrefix(VisionModel.CUSTOM_PREFIX) !in current
+            ) return@forEach
+            if (key.isBlank()) editor.remove("key_$supplier")
+            else editor.putString("key_$supplier", key.trim())
+        }
+        editor.apply()
     }
 
     private fun encode(list: List<CustomProvider>): String {
@@ -93,14 +107,16 @@ class Prefs(context: Context) {
      *
      * 按供应商存（[VisionModel.supplierKey]），同一家的几个模型共用一个 Key。
      */
-    fun apiKey(supplierKey: String): String =
-        sp.getString("key_$supplierKey", "").orEmpty()
-
-    fun setApiKey(supplierKey: String, key: String) {
-        sp.edit().putString("key_$supplierKey", key.trim()).apply()
+    @Synchronized
+    fun apiKey(model: VisionModel): String {
+        if (model is VisionModel.Custom) {
+            val saved = customProviders.firstOrNull { it.id == model.provider.id } ?: return ""
+            if (!saved.sameOrigin(model.provider)) return ""
+        }
+        return sp.getString("key_${model.supplierKey}", "").orEmpty()
     }
 
-    fun hasKey(model: VisionModel): Boolean = apiKey(model.supplierKey).isNotEmpty()
+    fun hasKey(model: VisionModel?): Boolean = model != null && apiKey(model).isNotEmpty()
 
     var onlyPayApps: Boolean
         get() = sp.getBoolean("only_pay_apps", true)

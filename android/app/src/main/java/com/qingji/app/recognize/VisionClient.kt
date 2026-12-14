@@ -1,6 +1,5 @@
 package com.qingji.app.recognize
 
-import android.util.Base64
 import com.qingji.app.util.Trace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -11,6 +10,7 @@ import java.io.IOException
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Base64
 
 /**
  * 把一张截图发给视觉模型，换回一笔结构化交易。
@@ -55,6 +55,7 @@ object VisionClient {
 
     private fun request(model: VisionModel, key: String): HttpURLConnection {
         val conn = URL(model.endpoint).openConnection() as HttpURLConnection
+        if (model is VisionModel.Custom) conn.instanceFollowRedirects = false
         conn.requestMethod = "POST"
         conn.doOutput = true
         conn.connectTimeout = 15_000
@@ -65,8 +66,8 @@ object VisionClient {
         return conn
     }
 
-    private fun buildBody(jpeg: ByteArray, model: VisionModel): String {
-        val image = "data:image/jpeg;base64," + Base64.encodeToString(jpeg, Base64.NO_WRAP)
+    internal fun buildBody(jpeg: ByteArray, model: VisionModel): String {
+        val image = "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(jpeg)
         val content = JSONArray().apply {
             put(JSONObject().put("type", "text").put("text", "识别这张图片。"))
             put(
@@ -248,6 +249,7 @@ object VisionClient {
 
 /** 识别失败的原因，文案直接给用户看 */
 sealed class VisionException(message: String) : Exception(message) {
+    object MissingModel : VisionException("请先在「设置 → 识别模型」选择服务商。")
     object MissingKey : VisionException("还没有填 API Key。去「设置 → 截图识别」里填一个再试。")
     object Network : VisionException("连不上识别服务，检查一下网络。")
     object Balance : VisionException("识别服务的账户余额不足。")
