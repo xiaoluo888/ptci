@@ -125,11 +125,13 @@ class VisionMappingTest {
     }
 
     @Test
-    fun `没有可信时间就用当前时间`() {
-        val now = 1_800_000_000_000L
-        assertEquals(now, VisionMapping.ledgerTime(null, now))
-        assertEquals(now, VisionMapping.ledgerTime(now + 3 * 24 * 3600_000L, now))
-        assertEquals(now - 3600_000L, VisionMapping.ledgerTime(now - 3600_000L, now))
+    fun `缺失或不可信时间保持为空以免把识别时刻当成交易时间`() {
+        val now = VisionMapping.parseTime("2026-12-12 13:30:00")!!
+        val payment = expense(400, "餐饮")
+        for (time in listOf(null, "12:30", "2009-12-01 00:00:00", "2026-12-15 12:30:00")) {
+            assertNull(VisionMapping.toRecognized(payment.copy(paidAt = time), now)!!.paidAt)
+        }
+        assertEquals(now - 3600_000L, VisionMapping.toRecognized(payment, now)!!.paidAt)
     }
 
     @Test

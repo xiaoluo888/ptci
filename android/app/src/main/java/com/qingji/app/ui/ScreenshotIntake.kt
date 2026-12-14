@@ -5,12 +5,15 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import com.qingji.app.App
+import com.qingji.app.data.Dedup
+import com.qingji.app.recognize.Recognized
 import com.qingji.app.recognize.VisionClient
 import com.qingji.app.recognize.VisionException
 import com.qingji.app.util.Fmt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.time.ZoneId
 
 /** 识别相册选取或由系统分享进来的一张支付截图。 */
 sealed interface IntakeResult {
@@ -22,6 +25,18 @@ sealed interface IntakeResult {
 
 /** 发给模型的长边上限，与 [com.qingji.app.service.ScreenCapture] 保持一致 */
 private const val MAX_EDGE = 1600
+
+internal fun Recognized.toDraftSeed(now: Long = System.currentTimeMillis()): DraftSeed {
+    val time = paidAt ?: dateOnly?.atStartOfDay(ZoneId.systemDefault())?.toInstant()?.toEpochMilli() ?: now
+    return DraftSeed(
+        cents = amountCents,
+        merchant = merchant,
+        category = category,
+        income = income,
+        time = time,
+        fingerprint = Dedup.identity(amountCents, merchant, income, paidAt, time, dateOnly = dateOnly != null)
+    )
+}
 
 suspend fun intakeScreenshot(ctx: Context, uri: Uri): IntakeResult = withContext(Dispatchers.IO) {
     val model = App.prefs.visionModel
@@ -47,15 +62,7 @@ suspend fun intakeScreenshot(ctx: Context, uri: Uri): IntakeResult = withContext
             }
             IntakeResult.Notice(message)
         } else {
-            IntakeResult.Ok(
-                DraftSeed(
-                    cents = r.amountCents,
-                    merchant = r.merchant,
-                    category = r.category,
-                    income = r.income,
-                    time = com.qingji.app.recognize.VisionMapping.ledgerTime(r.paidAt)
-                )
-            )
+            IntakeResult.Ok(r.toDraftSeed())
         }
     } catch (e: VisionException) {
         IntakeResult.Notice(e.message ?: "识别失败。")

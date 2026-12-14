@@ -1,7 +1,10 @@
 package com.qingji.app.recognize
 
 import com.qingji.app.parse.CategoryRules
+import com.qingji.app.util.TimeUtil
 import java.text.SimpleDateFormat
+import java.time.LocalDate
+import java.time.format.DateTimeParseException
 import java.util.Date
 import java.util.Locale
 
@@ -50,54 +53,35 @@ object VisionMapping {
         }
     }
 
-    fun toRecognized(p: ExtractedPayment): Recognized? {
+    private fun parseDateOnly(text: String?, now: Long): LocalDate? {
+        val date = text?.trim()?.takeIf { it.length == 10 } ?: return null
+        return try {
+            LocalDate.parse(date).takeIf { it.year >= 2010 && it <= TimeUtil.dateOf(now).plusDays(1) }
+        } catch (_: DateTimeParseException) {
+            null
+        }
+    }
+
+    fun toRecognized(p: ExtractedPayment, now: Long = System.currentTimeMillis()): Recognized? {
         val v = validate(p) ?: return null
         // 入账用净额：页面写的是含抵扣的总额时，账本只记实际走账的那部分
         val cents = v.netCents
         val merchant = (v.merchant ?: "").trim().take(60)
-        val at = parseTime(v.paidAt)
+        val at = parseTime(v.paidAt)?.takeIf { it in 1_262_304_000_000L..(now + 24 * 3600_000L) }
+        val date = parseDateOnly(v.paidAt, now)
 
-        fun need(): Long? = cents.takeIf { it > 0 }
+        if (cents <= 0 && v.kind != PaymentKind.InternalTransfer) return null
 
-        return when (v.kind) {
-            PaymentKind.Unknown -> null
-
-            // 划转不进账本，金额可以缺；有金额就显示出来给用户看个明白
-            PaymentKind.InternalTransfer ->
-                Recognized(v.kind, cents, income = false, merchant = merchant, category = "其他", paidAt = at)
-
-            PaymentKind.Expense -> {
-                val amount = need() ?: return null
-                val category = v.category?.takeIf { it in CategoryRules.ALL } ?: return null
-                Recognized(v.kind, amount, income = false, merchant = merchant, category = category, paidAt = at)
-            }
-
-            PaymentKind.Income -> {
-                val amount = need() ?: return null
-                val category = v.category?.takeIf { it in CategoryRules.INCOME } ?: return null
-                Recognized(v.kind, amount, income = true, merchant = merchant, category = category, paidAt = at)
-            }
-
-            // 转账与退款的分类是固定的，模型填什么都不采信
-            PaymentKind.IncomingTransfer -> {
-                val amount = need() ?: return null
-                Recognized(v.kind, amount, income = true, merchant = merchant, category = "转账", paidAt = at)
-            }
-
-            PaymentKind.Refund -> {
-                val amount = need() ?: return null
-                Recognized(v.kind, amount, income = true, merchant = merchant, category = "退款", paidAt = at)
-            }
+        val category = when (v.kind) {
+            PaymentKind.Unknown -> return null
+            PaymentKind.InternalTransfer -> "其他"
+            PaymentKind.Expense -> v.category?.takeIf { it in CategoryRules.ALL } ?: return null
+            PaymentKind.Income -> v.category?.takeIf { it in CategoryRules.INCOME } ?: return null
+            PaymentKind.IncomingTransfer -> "转账"
+            PaymentKind.Refund -> "退款"
         }
-    }
-
-    /** 记账时间：认得出截图上的时间就用它，认不出用当前时间 */
-    fun ledgerTime(paidAt: Long?, now: Long = System.currentTimeMillis()): Long {
-        if (paidAt == null) return now
-        // 明显跑偏的时间（早于 2010 或比现在晚一天以上）不能信，落回当前时间
-        if (paidAt < 1_262_304_000_000L) return now
-        if (paidAt > now + 24 * 3600_000L) return now
-        return paidAt
+        val income = v.kind != PaymentKind.Expense && v.kind != PaymentKind.InternalTransfer
+        return Recognized(v.kind, cents, income, merchant, category, at, date)
     }
 
     fun today(now: Long = System.currentTimeMillis()): String =
