@@ -29,6 +29,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -247,6 +248,7 @@ fun SettingsScreen(
         SectionTitle("AI 助手")
         SettingsCard {
             LinkRow("对话与语音模型", App.prefs.chatModel?.title ?: "选择模型", onConfigureChat)
+            MerchantRules()
         }
 
         SectionTitle("关于")
@@ -284,6 +286,35 @@ fun SettingsScreen(
             containerColor = C.surface
         )
     }
+}
+
+@Composable
+private fun MerchantRules() {
+    val rules by remember { App.repo.merchantRules() }.collectAsState(initial = emptyList())
+    val scope = rememberCoroutineScope()
+    var open by remember { mutableStateOf(false) }
+    SettingsDivider()
+    LinkRow("商户标签规则", "${rules.size} 条") { open = true }
+    if (open) AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text("商户标签规则") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(if (rules.isEmpty()) "还没有规则。查账时勾选同商户选项即可添加。"
+                    else "取消后，历史和未来支出都不再自动使用该标签。单独确认过的账单仍保留标签。",
+                    fontSize = 13.sp, color = C.ink2)
+                rules.forEach { rule ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${rule.merchant} → ${rule.topic}", Modifier.weight(1f), fontSize = 14.sp)
+                        TextButton(onClick = { scope.launch { App.repo.removeRule(rule) } }) {
+                            Text("取消规则", color = C.warn)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { open = false }) { Text("完成") } }
+    )
 }
 
 @Composable

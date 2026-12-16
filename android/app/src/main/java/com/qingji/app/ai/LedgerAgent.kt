@@ -68,7 +68,7 @@ internal data class Answer(
             }
         }
         return copy(question = reply ?: decision, results = revised, insight = "", groupings = emptyList(),
-            notice = "已核对 ${item.uncertain.size} 笔，计入 ${accepted.size} 笔。仅本次统计有效，原账单未改动。")
+            notice = "已核对 ${item.uncertain.size} 笔，计入 ${accepted.size} 笔。")
     }
 
     // 空结果不覆盖上一轮可以继续分析的范围。只保留条件，不串联历史账单。

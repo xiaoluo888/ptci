@@ -28,7 +28,7 @@ class Repo(
             onDuplicate(previous)
             return@withLock -1L
         }
-        val id = dao.insert(tx)
+        val id = dao.insertWithRules(tx)
         if (id > 0 && userCategorized) learnExpense(tx)
         id
     }
@@ -44,10 +44,20 @@ class Repo(
             .firstOrNull { Dedup.matches(tx, it) }
     }
 
+    fun merchantRules() = dao.rules()
+
+    suspend fun removeRule(rule: MerchantTag) = dao.removeRule(rule)
+
+    suspend fun tagConfirmed(rows: List<Tx>, topic: String, includeMerchant: Boolean = false) {
+        require(rows.isNotEmpty() && rows.all { it.id > 0 && !it.income })
+        if (includeMerchant) require(rows.map { it.ruleMerchant() }.distinct().singleOrNull() != null)
+        dao.tagConfirmed(rows, topic, includeMerchant)
+    }
+
     suspend fun remove(id: Long) = dao.deleteById(id)
 
     suspend fun update(tx: Tx) {
-        if (dao.update(tx) > 0) learnExpense(tx)
+        if (dao.updateWithRules(tx) > 0) learnExpense(tx)
     }
 
     // 只在写入成功后学习。收入有独立分类，不能覆盖同一商户的支出偏好。

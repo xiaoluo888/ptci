@@ -33,7 +33,7 @@ import com.qingji.app.ui.theme.C
 internal fun ChatScreen(chat: ChatViewModel, onSettings: () -> Unit) {
     val model = remember { App.prefs.chatModel?.takeIf(App.prefs::hasKey) }
     val effort = remember(model) { model?.let(App.prefs::chatEffort) }
-    val busy = chat.pending.isNotEmpty()
+    val busy = chat.pending.isNotEmpty() || chat.savingTags
     val list = rememberLazyListState()
     val focus = LocalFocusManager.current
     var consent by remember { mutableStateOf(false) }
@@ -94,14 +94,15 @@ internal fun ChatScreen(chat: ChatViewModel, onSettings: () -> Unit) {
             items(chat.turns) { answer ->
                 Question(answer.question)
                 if (!busy && answer === chat.turns.lastOrNull() && answer.pendingReviews.isNotEmpty()) {
-                    AnswerCard(answer) { item, selected ->
+                    AnswerCard(answer) { item, selected, byMerchant ->
                         focus.clearFocus()
-                        chat.review(answer, item, selected)
+                        chat.review(answer, item, selected, includeMerchant = byMerchant)
                     }
                 } else AnswerCard(answer)
             }
             item {
                 when {
+                    chat.savingTags -> Text("正在保存标签…", color = C.ink2)
                     busy -> {
                         Question(chat.pending)
                         chat.partial?.let { AnswerCard(it) }
@@ -144,7 +145,7 @@ internal fun ChatScreen(chat: ChatViewModel, onSettings: () -> Unit) {
                 )
             },
             trailingIcon = {
-                IconButton(onClick = { if (busy) chat.stop() else submit() }, enabled = busy || chat.draft.isNotBlank()) {
+                IconButton(onClick = { if (busy) chat.stop() else submit() }, enabled = !chat.savingTags && (busy || chat.draft.isNotBlank())) {
                     Icon(if (busy) Icons.Rounded.StopCircle else Icons.Rounded.ArrowCircleUp,
                         if (busy) "停止" else "发送", Modifier.size(32.dp),
                         tint = if (busy || chat.draft.isNotBlank()) C.accent else C.ink3)

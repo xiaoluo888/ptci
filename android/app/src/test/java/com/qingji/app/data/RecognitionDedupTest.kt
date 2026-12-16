@@ -10,6 +10,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -36,11 +37,76 @@ class RecognitionDedupTest {
             rows[index] = tx
             return 1
         }
+        override suspend fun byId(id: Long) = rows.singleOrNull { it.id == id }
+        override suspend fun setTags(id: Long, tags: String) = update(requireNotNull(byId(id)).copy(assistantTags = tags))
         override suspend fun deleteById(id: Long) = error("unused")
-        override suspend fun clearAll() = error("unused")
+        private val tags = mutableSetOf<MerchantTag>()
+        override fun rules() = kotlinx.coroutines.flow.flowOf(tags.toList())
+        override suspend fun topics(merchant: String) = tags.filter { it.merchant == merchant }.map { it.topic }.sorted()
+        override suspend fun addRule(rule: MerchantTag) { tags.add(rule) }
+        override suspend fun deleteRule(rule: MerchantTag) { tags.remove(rule) }
+        override suspend fun applyMerchant(merchant: String, tags: String) {
+            rows.replaceAll { if (it.ruleMerchant() == merchant) it.copy(merchantTags = tags) else it }
+        }
+        override suspend fun clearTransactions() = rows.clear()
+        override suspend fun clearRules() = tags.clear()
         override fun range(from: Long, to: Long) = error("unused")
         override suspend fun allSync() = error("unused")
     }) { merchant, category -> learned.add(merchant to category) }
+
+    @Test fun `确认标签只写选中的历史账单 重复添加不覆盖其他标签也不学习商户分类`() = runBlocking {
+        val a = Tx(1, 450, merchant = "天府通", note = "备注", category = "交通")
+        val b = a.copy(id = 2)
+        rows.addAll(listOf(a, b))
+        repo.tagConfirmed(listOf(a), "地铁")
+        repo.tagConfirmed(listOf(a), "地铁")
+        repo.tagConfirmed(listOf(a), "通勤")
+        assertEquals(a.copy(assistantTags = "地铁\n通勤"), rows.first())
+        assertEquals(b, rows.last())
+        assertTrue(learned.isEmpty())
+    }
+
+    @Test fun `删除或修改过的快照不能批量打标签 不得误写收入或非法标签`() = runBlocking {
+        val a = Tx(1, 450, merchant = "天府通")
+        val b = a.copy(id = 2)
+        val changed = b.copy(amountCents = 900)
+        val income = a.copy(id = 3, income = true)
+        rows.addAll(listOf(a, changed, income))
+        assertTrue(runCatching { repo.tagConfirmed(listOf(a, b), "地铁") }.isFailure)
+        assertTrue(runCatching { repo.tagConfirmed(listOf(a, a.copy(id = 4)), "地铁") }.isFailure)
+        assertTrue(runCatching { repo.tagConfirmed(listOf(income), "地铁") }.isFailure)
+        assertTrue(runCatching { repo.tagConfirmed(listOf(a), "地铁\n其他") }.isFailure)
+        assertEquals(listOf(a, changed, income), rows)
+    }
+
+    @Test fun `可选规则只匹配同名商户历史和未来支出 取消后保留手动标签`() = runBlocking {
+        val a = Tx(1, 450, merchant = "天府通", category = "交通")
+        val b = a.copy(id = 2, ts = a.ts - 999999L)
+        rows.addAll(listOf(a, b, a.copy(id = 3, merchant = "天府通超市"), a.copy(id = 4, income = true)))
+        repo.tagConfirmed(listOf(a), "地铁", true)
+        assertEquals(listOf(1L, 2L), rows.filter { it.hasTag("地铁") }.map { it.id })
+        repo.add(a.copy(id = 5, amountCents = 888), allowDuplicate = true)
+        assertTrue(rows.last().hasTag("地铁"))
+        assertEquals("交通", rows.last().category)
+        repo.update(rows.last().copy(merchant = "另一家"))
+        assertTrue(rows.last().tags().isEmpty())
+        repo.removeRule(MerchantTag("天府通", "地铁"))
+        assertEquals(listOf(1L), rows.filter { it.hasTag("地铁") }.map { it.id })
+        repo.add(a.copy(id = 6), allowDuplicate = true)
+        assertFalse(rows.last().hasTag("地铁"))
+    }
+
+    @Test fun `商户为空不能启用规则 清空账本时清空规则`() = runBlocking {
+        val blank = Tx(1, 450)
+        val tx = blank.copy(id = 2, merchant = "天府通")
+        rows.addAll(listOf(blank, tx))
+        assertTrue(runCatching { repo.tagConfirmed(listOf(blank), "地铁", true) }.isFailure)
+        assertEquals(blank, rows.first())
+        repo.tagConfirmed(listOf(tx), "地铁", true)
+        repo.clear()
+        repo.add(tx)
+        assertTrue(rows.single().tags().isEmpty())
+    }
 
     private fun scan(now: Long, paidAt: String? = null, merchant: String = "咖啡店"): Tx {
         val payment = ExtractedPayment(PaymentKind.Expense, 500, merchant, paidAt, "餐饮")
