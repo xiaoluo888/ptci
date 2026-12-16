@@ -4,10 +4,11 @@ import android.content.Context
 import com.qingji.app.BuildConfig
 
 internal object WhatsNew {
-    const val version = "1.2.6"
+    const val version = "1.3.0"
     val highlights = listOf(
-        "升级后首次打开轻记，就能看到这个版本有哪些变化。",
-        "想再看一遍？打开「设置」，在「关于」里点「本次更新」。离线也能查看。"
+        "底部新增「AI 助手」，可以问买菜、加油花了多少，也能接着问上个月的情况。",
+        "点统计结果查看明细。用途不确定的账单单独列出，勾选后可以试算。",
+        "支持语音输入，转成文字后可编辑再发送。在设置中可分别选择对话和语音模型。"
     )
 
     fun shouldShow(context: Context, lastShown: Int): Boolean =

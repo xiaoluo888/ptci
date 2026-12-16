@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.qingji.app.recognize.CustomProvider
 import com.qingji.app.recognize.VisionModel
+import com.qingji.app.recognize.VisionProvider
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -31,6 +32,15 @@ class Prefs internal constructor(private val sp: SharedPreferences) {
     @get:Synchronized
     val visionModel: VisionModel?
         get() = VisionModel.of(sp.getString("vision_model", null), customProviders)
+
+    val chatModel: VisionModel?
+        get() = VisionModel.of(sp.getString("chat_model", null), customProviders)
+
+    val realtimeVoice: Boolean get() = sp.getBoolean("voice_realtime", false)
+
+    val voiceWorkspace: String get() = sp.getString("voice_workspace", null).orEmpty()
+
+    fun voiceKey(): String = sp.getString("key_${VisionProvider.Bailian.key}", null).orEmpty()
 
     /**
      * 用户自己加的供应商，存成一段 JSON。
@@ -65,11 +75,15 @@ class Prefs internal constructor(private val sp: SharedPreferences) {
     fun saveVisionSettings(
         providers: List<CustomProvider>,
         selected: VisionModel?,
-        keyEdits: Map<String, String>
+        keyEdits: Map<String, String>,
+        chat: Boolean = false,
+        workspace: String = "",
+        realtime: Boolean = false
     ) {
         val editor = sp.edit()
             .putString("custom_providers", encode(providers))
-            .putString("vision_model", selected?.key.orEmpty())
+            .putString(if (chat) "chat_model" else "vision_model", selected?.key.orEmpty())
+        if (chat) editor.putString("voice_workspace", workspace).putBoolean("voice_realtime", realtime)
         val previous = customProviders.associateBy { it.id }
         val current = providers.associateBy { it.id }
         for (id in previous.keys + current.keys) {

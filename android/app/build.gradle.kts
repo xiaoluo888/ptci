@@ -14,8 +14,8 @@ android {
         applicationId = "com.qingji.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 13
-        versionName = "1.2.6"
+        versionCode = 14
+        versionName = "1.3.0"
         vectorDrawables { useSupportLibrary = true }
         // 应用名走占位符，dev 变体可以改成「轻记 DEV」，避免两个图标分不清
         manifestPlaceholders["appLabel"] = "@string/app_name"
@@ -105,6 +105,7 @@ android {
 }
 
 dependencies {
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.2")
     implementation("androidx.lifecycle:lifecycle-service:2.8.2")

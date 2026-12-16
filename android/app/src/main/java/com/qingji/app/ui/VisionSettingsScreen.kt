@@ -45,6 +45,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qingji.app.App
+import com.qingji.app.ai.VoiceInput
+import com.qingji.app.ai.RealtimeVoice
 import com.qingji.app.recognize.BuiltinModel
 import com.qingji.app.recognize.CustomProvider
 import com.qingji.app.recognize.VisionModel
@@ -61,9 +63,11 @@ private data class SupplierOption(
 )
 
 @Composable
-internal fun VisionSettingsScreen(onClose: () -> Unit) {
+internal fun VisionSettingsScreen(chat: Boolean = false, onClose: () -> Unit) {
     val prefs = App.prefs
-    val initial = remember { prefs.visionModel }
+    val initial = remember { if (chat) prefs.chatModel else prefs.visionModel }
+    var realtime by remember { mutableStateOf(prefs.realtimeVoice) }
+    var workspace by remember { mutableStateOf(prefs.voiceWorkspace) }
     var customs by remember { mutableStateOf(prefs.customProviders) }
     var selection by remember { mutableStateOf(initial) }
     val keyEdits = remember { mutableStateMapOf<String, String>() }
@@ -110,7 +114,7 @@ internal fun VisionSettingsScreen(onClose: () -> Unit) {
                 Text("取消")
             }
             Text(
-                "识别模型",
+                if (chat) "助手模型" else "识别模型",
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Medium,
                 color = C.ink,
@@ -119,7 +123,7 @@ internal fun VisionSettingsScreen(onClose: () -> Unit) {
             )
             TextButton(
                 onClick = {
-                    prefs.saveVisionSettings(customs, model, keyEdits)
+                    prefs.saveVisionSettings(customs, model, keyEdits, chat, workspace.trim(), realtime)
                     onClose()
                 },
                 enabled = !needsThinking || thinkingAllowed,
@@ -130,7 +134,7 @@ internal fun VisionSettingsScreen(onClose: () -> Unit) {
         }
 
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) content@{
-            SectionTitle("识别服务")
+            SectionTitle(if (chat) "文字对话" else "识别服务")
             SettingsCard {
                 VisionChoiceRow("服务商", suppliers, supplier, { it.title }) {
                     if (it != supplier) selection = it.models.first()
@@ -153,8 +157,31 @@ internal fun VisionSettingsScreen(onClose: () -> Unit) {
                 }
             }
 
+            if (chat) {
+                SectionTitle("语音输入 · 阿里云百炼")
+                SettingsCard {
+                    val voices = listOf(VoiceInput.MODEL, RealtimeVoice.MODEL)
+                    VisionChoiceRow("语音模型", voices, voices[if (realtime) 1 else 0], { it }) {
+                        realtime = it == RealtimeVoice.MODEL
+                    }
+                    Text("录音只用于转文字，转写后可编辑再发送。百炼 Key 与其他百炼模型共用。",
+                        fontSize = 12.sp, color = C.ink2, modifier = Modifier.padding(vertical = 8.dp))
+                    OutlinedTextField(
+                        value = workspace,
+                        onValueChange = { if (it.length <= 64 && it.matches(Regex("[a-zA-Z0-9-]*"))) workspace = it },
+                        label = { Text("北京业务空间 ID（可选）") },
+                        placeholder = { Text("留空使用原有百炼接口") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                    )
+                    if (supplier?.key != VisionProvider.Bailian.key) {
+                        ProviderKey(VisionProvider.Bailian.key, keyEdits, prefs.voiceKey().isNotEmpty(), "百炼 API Key")
+                    }
+                }
+            }
+
             if (supplier == null || model == null) {
-                Text("未选择服务商，截图不会发送。", Modifier.padding(20.dp), color = C.ink2, fontSize = 13.sp)
+                Text(if (chat) "请选择文字对话服务商。" else "未选择服务商，截图不会发送。", Modifier.padding(20.dp), color = C.ink2, fontSize = 13.sp)
                 return@content
             }
             if (supplier.custom != null) {
@@ -177,58 +204,24 @@ internal fun VisionSettingsScreen(onClose: () -> Unit) {
                 }
             }
 
-            val apiKey = keyEdits[supplier.key]
-            val removeKey = apiKey == ""
-            val hasKey = prefs.hasKey(model)
             SectionTitle("${supplier.title} API Key")
             SettingsCard {
-                OutlinedTextField(
-                    value = apiKey.orEmpty(),
-                    onValueChange = {
-                        if (it.isBlank()) keyEdits.remove(supplier.key) else keyEdits[supplier.key] = it
-                    },
-                    enabled = !removeKey,
-                    singleLine = true,
-                    placeholder = {
-                        Text(
-                            when {
-                                removeKey -> "保存后清除"
-                                hasKey -> "已保存，输入可替换"
-                                else -> "输入 API Key"
-                            },
-                            color = C.ink2
-                        )
-                    },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
-                )
-                if (hasKey && apiKey.isNullOrBlank()) {
-                    TextButton(
-                        onClick = {
-                            if (removeKey) keyEdits.remove(supplier.key) else keyEdits[supplier.key] = ""
-                        },
-                        modifier = Modifier.align(Alignment.End)
-                    ) {
-                        Text(
-                            if (removeKey) "撤销清除" else "清除已保存的 Key",
-                            color = if (removeKey) C.accent else C.warn
-                        )
-                    }
-                }
+                ProviderKey(supplier.key, keyEdits, prefs.hasKey(model), "API Key")
             }
 
             if (needsThinking) {
                 SectionTitle("思考模式")
                 SettingsCard {
-                    SwitchRow("开启思考", "GLM-5.4 需要开启思考才能识别账单", thinkingAllowed) {
+                    SwitchRow("开启思考", "GLM-5.4 需要开启思考", thinkingAllowed) {
                         thinkingAllowed = it
                     }
                 }
             }
 
             Text(
-                if (supplier.custom != null) {
+                if (chat) {
+                    "文字对话默认使用 DeepSeek，可选择支持工具调用的模型。提问和统计汇总会发送给${supplier.custom?.baseUrl ?: supplier.title}。同一服务商共用 Key，切换对话模型不会改变截图模型。"
+                } else if (supplier.custom != null) {
                     "Key 只保存在本机。识别时，付款截图会发到${supplier.custom.baseUrl}。\n" +
                         "自定义供应商只发 OpenAI 公共字段，不带任何厂商私有参数，思考由模型自己在服务端决定。"
                 } else {
@@ -279,7 +272,7 @@ internal fun VisionSettingsScreen(onClose: () -> Unit) {
             title = { Text("删除「${victim.name}」？", fontSize = 16.sp) },
             text = {
                 Text(
-                    "保存后会一起删除配置和 API Key。未重新选择服务商前，截图识别会暂停。",
+                    "保存后会一起删除配置和 API Key。使用该服务商的功能将暂停。",
                     fontSize = 13.sp,
                     color = C.ink2
                 )
@@ -416,6 +409,49 @@ private fun <T : Any> VisionChoiceRow(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.ProviderKey(
+    supplierKey: String, keyEdits: MutableMap<String, String>, hasKey: Boolean, label: String
+) {
+    val apiKey = keyEdits[supplierKey]
+    val removeKey = apiKey == ""
+    OutlinedTextField(
+        value = apiKey.orEmpty(),
+        label = { Text(label) },
+        onValueChange = {
+            if (it.isBlank()) keyEdits.remove(supplierKey) else keyEdits[supplierKey] = it
+        },
+        enabled = !removeKey,
+        singleLine = true,
+        placeholder = {
+            Text(
+                when {
+                    removeKey -> "保存后清除"
+                    hasKey -> "已保存，输入可替换"
+                    else -> "输入 $label"
+                },
+                color = C.ink2
+            )
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        visualTransformation = PasswordVisualTransformation(),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+    )
+    if (hasKey && apiKey.isNullOrBlank()) {
+        TextButton(
+            onClick = {
+                if (removeKey) keyEdits.remove(supplierKey) else keyEdits[supplierKey] = ""
+            },
+            modifier = Modifier.align(Alignment.End)
+        ) {
+            Text(
+                if (removeKey) "撤销清除" else "清除已保存的 Key",
+                color = if (removeKey) C.accent else C.warn
+            )
         }
     }
 }
