@@ -11,6 +11,7 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import androidx.annotation.RequiresApi
 import com.qingji.app.App
 import com.qingji.app.util.Trace
 import kotlinx.coroutines.delay
@@ -259,6 +260,11 @@ class PayAccessibilityService : AccessibilityService() {
      */
     suspend fun grabFrame(): Bitmap? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return grabFrameOnR()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private suspend fun grabFrameOnR(): Bitmap? {
         val wait = 400L - (System.currentTimeMillis() - lastShotAt)
         if (wait > 0) delay(wait)
         lastShotAt = System.currentTimeMillis()

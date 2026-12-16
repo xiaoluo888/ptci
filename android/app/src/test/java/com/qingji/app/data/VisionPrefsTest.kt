@@ -1,6 +1,7 @@
 package com.qingji.app.data
 
 import android.content.SharedPreferences
+import com.qingji.app.ai.ChatEffort
 import com.qingji.app.recognize.CustomProvider
 import com.qingji.app.recognize.VisionModel
 import org.junit.Assert.assertEquals
@@ -49,6 +50,66 @@ class VisionPrefsTest {
     ): Target = Proxy.newProxyInstance(Target::class.java.classLoader, arrayOf(Target::class.java)) {
         instance, method, args -> invoke(instance, method.name, args.orEmpty())
     } as Target
+
+    @Test fun `已有助手默认深度思考 切换 GPT 记住各家强度和 Key 不改变截图`() {
+        val prefs = openPrefs()
+        val ds = VisionModel.default
+        val gpt = VisionModel.gptModels.first()
+        stored["chat_model"] = ds.key
+        assertEquals(ChatEffort.HIGH, prefs.chatEffort(prefs.chatModel!!))
+        prefs.saveVisionSettings(emptyList(), ds, mapOf("deepseek" to "ds"), chat = true, effort = ChatEffort.OFF)
+        assertEquals(ChatEffort.HIGH, prefs.chatEffort(gpt))
+        assertFalse(prefs.hasKey(gpt))
+        prefs.saveVisionSettings(emptyList(), gpt, mapOf("openai" to "new"), chat = true, effort = ChatEffort.MAX)
+        val saved = openPrefs()
+        assertEquals(ds, saved.visionModel)
+        assertEquals(gpt, saved.chatModel)
+        assertEquals("ds", saved.apiKey(ds))
+        assertEquals("new", saved.apiKey(VisionModel.gptModels.last()))
+        assertEquals(ChatEffort.OFF, saved.chatEffort(ds))
+        assertEquals(ChatEffort.MAX, saved.chatEffort(gpt))
+        assertNull(saved.chatEffort(original))
+    }
+
+    @Test fun `内置中转仅用于助手 不带凭据 和官方服务及语音隔离`() {
+        val prefs = openPrefs()
+        val relay = VisionModel.A6Api
+        val official = VisionModel.gptModels.first()
+        assertEquals(VisionModel.default, prefs.chatModel)
+        assertFalse(prefs.hasKey(relay))
+        assertNull(VisionModel.of(relay.key))
+        assertNull(prefs.chatEffort(relay))
+        prefs.saveVisionSettings(emptyList(), relay, mapOf(relay.supplierKey to "relay-test"), chat = true)
+        val reopened = openPrefs()
+        assertEquals(relay, reopened.chatModel)
+        assertEquals(VisionModel.default, reopened.visionModel)
+        assertEquals("relay-test", reopened.apiKey(relay))
+        assertFalse(reopened.hasKey(official))
+        assertEquals("", reopened.voiceKey())
+        reopened.saveVisionSettings(emptyList(), official, mapOf("openai" to "openai-test"), chat = true)
+        assertEquals("relay-test", reopened.apiKey(relay))
+        reopened.saveVisionSettings(emptyList(), relay, mapOf(relay.supplierKey to ""), chat = true)
+        assertFalse(openPrefs().hasKey(relay))
+        assertEquals("openai-test", openPrefs().apiKey(official))
+    }
+
+    @Test fun `旧中转配置精确匹配时沿用原服务商 不把密钥复制到其他地址或模型`() {
+        val relay = VisionModel.A6Api
+        val old = first.copy(name = "a6api", baseUrl = "https://a6api666.top/v1/", model = "gpt-6.2-sol")
+        val providers = listOf(old, second)
+        val target = VisionModel.Custom(old)
+        openPrefs().saveVisionSettings(providers, target, mapOf(target.supplierKey to "old-test"), chat = true)
+        val saved = openPrefs()
+        assertEquals(old, relay.existing(saved.customProviders))
+        assertEquals(target, saved.chatModel)
+        assertEquals("old-test", saved.apiKey(target))
+        assertFalse(saved.hasKey(relay))
+        assertNull(relay.existing(listOf(old, old.copy(id = "other"))))
+        assertNull(relay.existing(listOf(old.copy(baseUrl = "https://other.example.org/v1"))))
+        assertNull(relay.existing(listOf(old.copy(baseUrl = "https://a6api666.top/other/v1"))))
+        assertNull(relay.existing(listOf(old.copy(model = "another-model"))))
+        assertNull(relay.existing(listOf(old.copy(name = "另一个账号"))))
+    }
 
     private fun configured(): Prefs {
         openPrefs().saveVisionSettings(

@@ -63,12 +63,13 @@ class LedgerAgentTest {
     @Test
     fun `查账只发送汇总和前轮条件且解读失败仍能核对金额`() = runBlocking {
         val requests = mutableListOf<Boolean>()
-        val agent = LedgerAgent(ledger) { _, input, tool, _ ->
-            requests.add(tool)
+        val agent = LedgerAgent(ledger) { messages, tools, _ ->
+            val input = messages.toString()
+            requests.add(LedgerTool.NAME in tools)
             assertFalse(input.contains("隐私"))
             assertFalse(input.contains("永辉"))
             assertFalse(input.contains("中国石化"))
-            if (tool) LedgerTool.encode(Query(month)).toString() else throw AssistantError("服务中断")
+            if (LedgerTool.NAME in tools) plan(Query(month)) else throw AssistantError("服务中断")
         }
         val result = agent.ask("分析支出", null, date) {}
         assertEquals(listOf(true, false), requests)
@@ -95,26 +96,31 @@ class LedgerAgentTest {
     }
 
     @Test
-    fun `常用问法只请求解读并保留追问条件`() = runBlocking {
+    fun `常用问法和追问都通过工具返回结果并保留条件`() = runBlocking {
         val calls = mutableListOf<Boolean>()
-        val agent = LedgerAgent(ledger) { _, input, tool, _ ->
-            calls.add(tool)
-            if (tool) {
-                assertTrue(input.contains("上轮条件"))
-                assertTrue(input.contains("买菜"))
-                LedgerTool.encode(query.copy(exclude = listOf("永辉"))).toString()
-            } else "本期有待确认的超市消费。"
+        val agent = LedgerAgent(ledger) { messages, tools, _ ->
+            val input = messages.toString()
+            calls.add(LedgerTool.NAME in tools)
+            if (LedgerTool.NAME in tools) {
+                if (calls.size == 1) plan(query) else {
+                    assertTrue(input.contains("上轮条件"))
+                    assertTrue(input.contains("买菜"))
+                    plan(query.copy(exclude = listOf("永辉")))
+                }
+            } else ModelTurn("本期有待确认的超市消费。")
         }
         val first = agent.ask(LedgerAgent.suggestions.first(), null, date) {}
         val next = agent.ask("排除永辉重算", first, date) {}
-        assertEquals(listOf(false, true, false), calls)
+        // 两次都有候选，保留追问条件，等待用户确认前不额外生成解读。
+        assertEquals(listOf(true, true), calls)
+        assertTrue(first.pendingReviews.isNotEmpty() && next.pendingReviews.isNotEmpty())
         assertEquals(2012L, next.results.first().current.total)
     }
 
     @Test
     fun `模型返回无效时间不会读账本`() = runBlocking {
         var requested = false
-        val agent = LedgerAgent(LedgerQuery { _, _ -> requested = true; emptyList() }) { _, _, _, _ -> "{}" }
+        val agent = LedgerAgent(LedgerQuery { _, _ -> requested = true; emptyList() }) { _, _, _ -> ModelTurn(calls = listOf(ToolCall("a", LedgerTool.NAME, "{}"))) }
         val failed = runCatching { agent.ask("查未知时段", null, date) {} }
         assertTrue(failed.exceptionOrNull() is AssistantError)
         assertFalse(requested)

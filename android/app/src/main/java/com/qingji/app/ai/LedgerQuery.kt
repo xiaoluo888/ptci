@@ -35,15 +35,26 @@ internal data class Query(
     val income: Boolean = false,
     val exclude: List<String> = emptyList(),
     val sort: Sort = Sort.ALL,
-    val limit: Int = 5
-)
+    val limit: Int = 5,
+    val excludeCents: Long = 0
+) {
+    fun ranked(rows: List<Tx>): List<Tx> = when (sort) {
+        Sort.ALL -> rows
+        Sort.LARGEST -> rows.sortedByDescending { it.amountCents }.take(limit)
+        Sort.LATEST -> rows.sortedByDescending { it.ts }.take(limit)
+    }
+}
 
 internal data class Breakdown(
     val topic: String,
     val period: Period,
     val entries: List<Tx>,
-    val uncertain: List<Tx>
+    val uncertain: List<Tx>,
+    val excluded: List<Tx> = emptyList(),
+    // 只在同一次统计的追问中使用，账单任何字段变化都会使该笔决定失效。
+    val decisions: Map<Tx, Boolean> = emptyMap()
 ) {
+    val reviewed get() = decisions.isNotEmpty()
     val total = entries.sumOf { it.amountCents }
     val possible = uncertain.sumOf { it.amountCents }
     val daily = (total.toDouble() / period.days).roundToLong()
@@ -69,6 +80,8 @@ internal object Topics {
         "外卖" to listOf("外卖", "饿了么"),
         "咖啡" to listOf("咖啡", "瑞幸", "星巴克", "库迪", "coffee"),
         "打车" to listOf("打车", "网约车", "滴滴出行", "出租车", "曹操出行"),
+        "车险" to listOf("车险", "车辆保险", "汽车保险", "机动车保险", "交强险"),
+        "地铁" to listOf("地铁", "轨道交通", "轨交", "轻轨"),
         "停车" to listOf("停车", "泊车"),
         "充电" to listOf("充电站", "充电费", "充电桩", "特来电", "星星充电")
     )
@@ -77,14 +90,30 @@ internal object Topics {
     private val nonFuel = listOf("便利店", "洗车", "加油卡", "充值", "易捷", "昆仑好客")
     private fun Tx.matches(text: String) = merchant.contains(text, true) || note.contains(text, true)
 
-    fun select(rows: List<Tx>, query: Query, topic: String, period: Period): Breakdown {
+    private fun Tx.matchesFilter(text: String): Boolean {
+        val key = if (text in terms.getValue("车险")) "车险" else text
+        return matches(key) || category == key || terms[key]?.any { matches(it) } == true
+    }
+
+    fun select(
+        rows: List<Tx>, query: Query, topic: String, period: Period,
+        decisions: Map<Tx, Boolean> = emptyMap()
+    ): Breakdown {
+        val applied = mutableMapOf<Tx, Boolean>()
         val matches = mutableListOf<Tx>()
         val uncertain = mutableListOf<Tx>()
         for (tx in rows) {
-            if (tx.income != query.income || query.exclude.any { tx.matches(it) }) continue
+            if (tx.income != query.income) continue
+            val accepted = decisions[tx]
+            if (accepted != null) {
+                applied[tx] = accepted
+                if (accepted) matches.add(tx)
+                continue
+            }
             when {
                 topic.isEmpty() -> matches.add(tx)
                 topic in CategoryRules.categories(query.income) -> if (tx.category == topic) matches.add(tx)
+                topic == "地铁" && !Transit.possible(tx) -> continue
                 topic == "加油" && nonFuel.any { tx.matches(it) } -> {
                     if (tx.matches("加油") || terms.getValue(topic).any { tx.matches(it) }) uncertain.add(tx)
                 }
@@ -92,32 +121,49 @@ internal object Topics {
                     !tx.matches("蔬菜") && !tx.note.contains("买菜") &&
                     !tx.merchant.replace("多多买菜", "").contains("买菜") -> uncertain.add(tx)
                 tx.merchant == topic || tx.note == topic || terms[topic]?.any { tx.matches(it) } == true -> matches.add(tx)
+                topic == "地铁" && Transit.candidate(tx) -> uncertain.add(tx)
                 topic == "加油" && tx.matches("加油") -> uncertain.add(tx)
-                topic !in terms && tx.matches(topic) -> matches.add(tx)
+                topic !in terms && tx.matchesFilter(topic) -> matches.add(tx)
             }
         }
-        val selected = when (query.sort) {
-            Sort.ALL -> matches
-            Sort.LARGEST -> matches.sortedByDescending { it.amountCents }.take(query.limit)
-            Sort.LATEST -> matches.sortedByDescending { it.ts }.take(query.limit)
+        // 先确定问题的范围，再排除。金额和名称同时出现时必须同时命中同一笔。
+        fun excluded(tx: Tx): Boolean {
+            if (query.excludeCents > 0 && query.excludeCents != tx.amountCents) return false
+            return if (query.exclude.isEmpty()) query.excludeCents > 0
+                else query.exclude.any { tx.matchesFilter(it) }
         }
-        return Breakdown(topic.ifEmpty { if (query.income) "全部收入" else "全部支出" }, period, selected, uncertain)
+        val removed = matches.filter(::excluded)
+        if (query.excludeCents > 0 && removed.size > 1) {
+            throw AssistantError("找到多笔同金额的账单，请补充商户或备注，说明要排除哪一笔。")
+        }
+        matches.removeAll(removed.toSet())
+        uncertain.removeAll(::excluded)
+        return Breakdown(topic.ifEmpty { if (query.income) "全部收入" else "全部支出" },
+            period, query.ranked(matches), uncertain, removed, applied)
     }
 }
 
 /** 只依赖有时间边界的读取能力，查询工具拿不到增删改接口。 */
 internal class LedgerQuery(private val read: suspend (Long, Long) -> List<Tx>) {
-    suspend fun execute(query: Query, zone: ZoneId = ZoneId.systemDefault()): List<TopicResult> {
+    suspend fun execute(query: Query, zone: ZoneId = ZoneId.systemDefault()) = snapshot(query, zone).select(query)
+
+    suspend fun snapshot(query: Query, zone: ZoneId = ZoneId.systemDefault()): LedgerSnapshot {
         suspend fun load(period: Period) = read(
             period.start.atStartOfDay(zone).toInstant().toEpochMilli(),
             period.end.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         )
-        val current = load(query.period)
-        val previous = query.compare?.let { load(it) }
+        return LedgerSnapshot(load(query.period), query.compare?.let { load(it) })
+    }
+}
+
+internal class LedgerSnapshot(val current: List<Tx>, val previous: List<Tx>?) {
+    fun select(query: Query, reviewed: List<Breakdown> = emptyList()): List<TopicResult> {
         return query.topics.ifEmpty { listOf("") }.map { topic ->
+            fun decisions(period: Period) = reviewed.firstOrNull { it.topic == topic && it.period == period }
+                ?.decisions.orEmpty()
             TopicResult(
-                Topics.select(current, query, topic, query.period),
-                query.compare?.let { Topics.select(requireNotNull(previous), query, topic, it) }
+                Topics.select(current, query, topic, query.period, decisions(query.period)),
+                query.compare?.let { Topics.select(requireNotNull(previous), query, topic, it, decisions(it)) }
             )
         }
     }
