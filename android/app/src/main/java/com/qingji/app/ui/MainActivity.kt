@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DonutLarge
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
@@ -64,6 +67,8 @@ import com.qingji.app.BuildConfig
 import com.qingji.app.data.SCREENSHOT_SOURCE
 import com.qingji.app.data.Tx
 import com.qingji.app.service.BubbleService
+import com.qingji.app.ui.chat.ChatScreen
+import com.qingji.app.ui.chat.ChatViewModel
 import com.qingji.app.ui.theme.C
 import com.qingji.app.update.AppUpdateClient
 import com.qingji.app.update.WhatsNew
@@ -82,6 +87,7 @@ data class PermState(
 
 class MainActivity : ComponentActivity() {
 
+    private val chat by viewModels<ChatViewModel>()
     private var sharedScreenshot by mutableStateOf<Uri?>(null)
     private var pendingDraft by mutableStateOf<EntrySheet?>(null)
 
@@ -97,7 +103,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             com.qingji.app.ui.theme.JijiTheme {
                 Root(
-                    pendingDraft, sharedScreenshot,
+                    chat, pendingDraft, sharedScreenshot,
                     onDraftHandled = { pendingDraft = null },
                     onShareHandled = { sharedScreenshot = null }
                 )
@@ -193,12 +199,13 @@ fun rememberPermState(): PermState {
 }
 
 @Composable
-private fun Root(seed: EntrySheet?, sharedScreenshot: Uri?, onDraftHandled: () -> Unit, onShareHandled: () -> Unit) {
+private fun Root(chat: ChatViewModel, seed: EntrySheet?, sharedScreenshot: Uri?, onDraftHandled: () -> Unit, onShareHandled: () -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val tabStates = rememberSaveableStateHolder()
     var manualUpdateChecks by rememberSaveable { mutableIntStateOf(0) }
     var sheet by remember { mutableStateOf<EntrySheet?>(null) }
     var showApps by remember { mutableStateOf(false) }
+    var showChatSettings by remember { mutableStateOf(false) }
     var showVisionSettings by remember { mutableStateOf(false) }
     var recognition by remember { mutableStateOf<Uri?>(null) }
     val recognizing = recognition != null
@@ -245,7 +252,7 @@ private fun Root(seed: EntrySheet?, sharedScreenshot: Uri?, onDraftHandled: () -
         if (uri != null && !recognizing) recognition = uri
     }
 
-    if (sharedScreenshot != null && !showVisionSettings && sheet == null && duplicate == null && !recognizing) {
+    if (sharedScreenshot != null && !showChatSettings && !showVisionSettings && sheet == null && duplicate == null && !recognizing) {
         val visionModel = App.prefs.visionModel
         val hasKey = App.prefs.hasKey(visionModel)
         AlertDialog(
@@ -282,7 +289,7 @@ private fun Root(seed: EntrySheet?, sharedScreenshot: Uri?, onDraftHandled: () -
     }
     // 从分享或悬浮球进来时先处理账单，避免挡住识别或查重。
     val canShowWhatsNew = seed == null && sharedScreenshot == null && sheet == null &&
-        duplicate == null && !recognizing && !showVisionSettings && !showApps
+        duplicate == null && !recognizing && !showVisionSettings && !showChatSettings && !showApps
     if (showWhatsNew && canShowWhatsNew) {
         WhatsNewDialog { showWhatsNew = false }
     } else if (!showWhatsNew && AppUpdateClient.enabled) {
@@ -298,7 +305,9 @@ private fun Root(seed: EntrySheet?, sharedScreenshot: Uri?, onDraftHandled: () -
     }
 
     Box(Modifier.fillMaxSize()) {
-        if (showVisionSettings) {
+        if (showChatSettings) {
+            VisionSettingsScreen(chat = true, onClose = { showChatSettings = false })
+        } else if (showVisionSettings) {
             VisionSettingsScreen(onClose = { showVisionSettings = false })
         } else if (showApps) {
             Box(
@@ -314,12 +323,13 @@ private fun Root(seed: EntrySheet?, sharedScreenshot: Uri?, onDraftHandled: () -
                 JijiBottomBar(tab) { tab = it }
             }
         ) { inner ->
-            Box(Modifier.fillMaxSize().padding(inner)) {
+            // 底栏已占用的高度从键盘避让距离中扣除，避免输入框下方重复留白。
+            Box(Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner)) {
                 tabStates.SaveableStateProvider(tab) {
                     when (tab) {
                         0 -> HomeScreen(
                             perms = perms,
-                            onOpenSettings = { tab = 2 },
+                            onOpenSettings = { tab = 3 },
                             onAdd = { sheet = EntrySheet.Manual },
                             onRecognize = {
                                 pickScreenshot.launch(
@@ -330,10 +340,16 @@ private fun Root(seed: EntrySheet?, sharedScreenshot: Uri?, onDraftHandled: () -
                             },
                             onEdit = { tx -> sheet = EntrySheet.Edit(tx) }
                         )
-                        1 -> StatsScreen()
+                        1 -> StatsScreen(onAnalyze = {
+                            if (chat.pending.isEmpty() && chat.draft.isBlank()) chat.draft = "和上个月同期比，支出有什么变化？"
+                            tab = 2
+                        })
+                        2 -> ChatScreen(chat, onSettings = { showChatSettings = true })
                         else -> SettingsScreen(
                             perms = perms,
                             onManageApps = { showApps = true },
+                            onConfigureChat = { showChatSettings = true },
+                            onClearChat = chat::clear,
                             onConfigureVision = { showVisionSettings = true },
                             onCheckUpdate = if (AppUpdateClient.enabled) ({ manualUpdateChecks++ }) else null,
                             onShowWhatsNew = { showWhatsNew = true }
@@ -428,7 +444,8 @@ private fun JijiBottomBar(selected: Int, onSelect: (Int) -> Unit) {
     val items = listOf(
         Triple("账本", Icons.AutoMirrored.Rounded.ReceiptLong, 0),
         Triple("统计", Icons.Rounded.DonutLarge, 1),
-        Triple("设置", Icons.Rounded.Tune, 2)
+        Triple("AI 助手", Icons.Rounded.AutoAwesome, 2),
+        Triple("设置", Icons.Rounded.Tune, 3)
     )
     Column(Modifier.background(C.paper)) {
         Box(

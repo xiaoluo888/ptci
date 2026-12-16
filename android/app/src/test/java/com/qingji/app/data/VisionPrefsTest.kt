@@ -18,6 +18,7 @@ class VisionPrefsTest {
     private fun openPrefs(): Prefs {
         val preferences = proxy<SharedPreferences> { _, method, args ->
             when (method) {
+                "getBoolean" -> stored[args[0]]?.toBoolean() ?: args[1]
                 "getString" -> stored[args[0]] ?: args[1]
                 "edit" -> editor()
                 else -> error(method)
@@ -30,6 +31,7 @@ class VisionPrefsTest {
         val pending = stored.toMutableMap()
         return proxy { editor, method, args ->
             when (method) {
+                "putBoolean" -> pending[args[0] as String] = args[1].toString()
                 "putString" -> pending[args[0] as String] = args[1] as String
                 "remove" -> pending.remove(args[0])
                 "apply" -> {
@@ -103,5 +105,22 @@ class VisionPrefsTest {
         assertEquals("built-in", prefs.apiKey(VisionModel.default))
         prefs.saveVisionSettings(listOf(second), VisionModel.default, emptyMap())
         assertEquals(VisionModel.default, openPrefs().visionModel)
+    }
+
+    @Test
+    fun `对话默认使用 DeepSeek 且语音和截图选择彼此独立`() {
+        val prefs = configured()
+        assertEquals(VisionModel.default, prefs.chatModel)
+        assertFalse(prefs.realtimeVoice)
+        val chat = VisionModel.Custom(second)
+        prefs.saveVisionSettings(prefs.customProviders, chat, mapOf("bailian" to "voice-test"),
+            chat = true, workspace = "ws-test", realtime = true)
+        assertEquals(original, prefs.visionModel)
+        prefs.saveVisionSettings(prefs.customProviders, VisionModel.default, emptyMap())
+        assertEquals(chat, openPrefs().chatModel)
+        assertEquals(true, openPrefs().realtimeVoice)
+        assertEquals("ws-test", openPrefs().voiceWorkspace)
+        assertEquals("voice-test", openPrefs().voiceKey())
+        assertEquals("built-in", openPrefs().apiKey(VisionModel.default))
     }
 }

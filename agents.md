@@ -166,7 +166,7 @@ keytool -list -v -keystore android/app/local.keystore -alias qingji | grep SHA1
 
 ## 6. 代码约定
 
-- Kotlin + Compose，包结构：`data`（Room/仓库/偏好）、`parse`（本地解析引擎）、`recognize`（截图 → 视觉模型识别）、`service`（无障碍/通知/悬浮球/截屏）、`ui`（界面）
+- Kotlin + Compose，包结构：`data`（Room/仓库/偏好）、`parse`（本地解析引擎）、`recognize`（截图 → 视觉模型识别）、`ai`（只读查账、模型对话、语音转写）、`service`（无障碍/通知/悬浮球/截屏）、`ui`（界面，助手在 `ui/chat`）
 - 解析引擎的原则是**宁可放弃也不猜**：语境不成立时返回 `null`，让用户手动记，不允许硬凑一笔错账
 - 悬浮球优先用无障碍截取单张截图并交给视觉模型（`service/ScreenCapture`），也支持无障碍读文字。用户可把系统截图分享到轻记或从相册选图，两者共用 `ScreenshotIntake`，无需无障碍。轻记不发起屏幕共享或录屏
 - 轻记取得截图后只在内存里处理：取帧 → 压成 JPEG → 发给你自己配的模型服务商 → 解析 → 立刻丢弃。**不要落盘、不要写相册**，也不要在识别完再删文件
@@ -181,3 +181,4 @@ keytool -list -v -keystore android/app/local.keystore -alias qingji | grep SHA1
 - 悬浮球和相册两条路的重复提示共用 `ConfirmCard.DuplicateBody`，别各写一份，改文案要两边一起变
 - 新增可配置项：默认值放 `Prefs`，界面写回后立即生效，不要求重启
 - 界面文案用中文、口语化；金额一律走 `Fmt.money`，不要手工拼 `¥`
+- 账本助手用有时间边界的只读查询，金额在本机按分计算。不要向模型传原始流水，语音转写只回填输入框，录音不落盘。对话模型与截图模型的选择独立，语音单独选择百炼模型。
