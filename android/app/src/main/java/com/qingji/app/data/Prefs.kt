@@ -2,6 +2,7 @@ package com.qingji.app.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.qingji.app.ai.ChatEffort
 import com.qingji.app.recognize.CustomProvider
 import com.qingji.app.recognize.VisionModel
 import com.qingji.app.recognize.VisionProvider
@@ -34,7 +35,14 @@ class Prefs internal constructor(private val sp: SharedPreferences) {
         get() = VisionModel.of(sp.getString("vision_model", null), customProviders)
 
     val chatModel: VisionModel?
-        get() = VisionModel.of(sp.getString("chat_model", null), customProviders)
+        get() = VisionModel.chatOf(sp.getString("chat_model", null), customProviders)
+
+    fun chatEffort(model: VisionModel): ChatEffort? {
+        val options = ChatEffort.options(model)
+        if (options.isEmpty()) return null
+        val saved = sp.getString("chat_effort_${model.supplierKey}", null)
+        return options.firstOrNull { it.name == saved } ?: ChatEffort.HIGH
+    }
 
     val realtimeVoice: Boolean get() = sp.getBoolean("voice_realtime", false)
 
@@ -78,12 +86,20 @@ class Prefs internal constructor(private val sp: SharedPreferences) {
         keyEdits: Map<String, String>,
         chat: Boolean = false,
         workspace: String = "",
-        realtime: Boolean = false
+        realtime: Boolean = false,
+        effort: ChatEffort? = null
     ) {
         val editor = sp.edit()
             .putString("custom_providers", encode(providers))
             .putString(if (chat) "chat_model" else "vision_model", selected?.key.orEmpty())
         if (chat) editor.putString("voice_workspace", workspace).putBoolean("voice_realtime", realtime)
+        if (chat && selected != null && effort != null) {
+            val options = ChatEffort.options(selected)
+            // 强制思考模型不能覆盖同一服务商下其他模型的开关。
+            if (options.size > 1 && effort in options) {
+                editor.putString("chat_effort_${selected.supplierKey}", effort.name)
+            }
+        }
         val previous = customProviders.associateBy { it.id }
         val current = providers.associateBy { it.id }
         for (id in previous.keys + current.keys) {

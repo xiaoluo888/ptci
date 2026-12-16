@@ -32,6 +32,7 @@ import com.qingji.app.ui.theme.C
 @Composable
 internal fun ChatScreen(chat: ChatViewModel, onSettings: () -> Unit) {
     val model = remember { App.prefs.chatModel?.takeIf(App.prefs::hasKey) }
+    val effort = remember(model) { model?.let(App.prefs::chatEffort) }
     val busy = chat.pending.isNotEmpty()
     val list = rememberLazyListState()
     val focus = LocalFocusManager.current
@@ -43,18 +44,32 @@ internal fun ChatScreen(chat: ChatViewModel, onSettings: () -> Unit) {
         if (text.isBlank() || busy) return
         focus.clearFocus()
         chat.draft = text.trim()
-        if (model != null && chat.authorized != model) consent = true else chat.send(model)
+        when {
+            chat.turns.lastOrNull()?.let { it.confirmsAll(text) || it.declinesAll(text) } == true -> chat.send(null)
+            model != null && chat.authorized != model -> consent = true
+            else -> chat.send(model)
+        }
     }
 
-    LaunchedEffect(chat.turns, chat.pending, chat.error) {
-        if (busy || chat.turns.isNotEmpty() || chat.error.isNotEmpty()) list.scrollToItem(if (busy || chat.error.isNotEmpty()) chat.turns.size else chat.turns.lastIndex)
+    // 查询结果可能比解读早几十秒返回。卡片首次出现时滚动一次，后续流式文字不打断阅读。
+    LaunchedEffect(chat.turns, chat.pending, chat.error, chat.partial != null) {
+        if (busy || chat.turns.isNotEmpty() || chat.error.isNotEmpty()) {
+            val showActions = chat.turns.lastOrNull()?.pendingReviews?.isNotEmpty() == true
+            list.scrollToItem(if (busy || showActions || chat.error.isNotEmpty()) chat.turns.size else chat.turns.lastIndex)
+        }
     }
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).clickable(enabled = !busy, onClick = onSettings)) {
                 Text("AI 助手", fontSize = 22.sp, fontWeight = FontWeight.Medium)
-                Text(model?.title?.plus(" ▾") ?: "本地查账 · 配置模型", color = C.accent, fontSize = 12.sp,
+                val label = when {
+                    model == null -> "本地查账 · 配置模型"
+                    effort == null -> "${model.supplierTitle} · ${model.title}"
+                    model.thinking -> model.title
+                    else -> "${model.title} · ${effort.title}"
+                }
+                Text("$label ▾", color = C.accent, fontSize = 12.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             IconButton(onClick = { history = true }, enabled = !busy) {
@@ -78,7 +93,12 @@ internal fun ChatScreen(chat: ChatViewModel, onSettings: () -> Unit) {
             }
             items(chat.turns) { answer ->
                 Question(answer.question)
-                AnswerCard(answer)
+                if (!busy && answer === chat.turns.lastOrNull() && answer.pendingReviews.isNotEmpty()) {
+                    AnswerCard(answer) { item, selected ->
+                        focus.clearFocus()
+                        chat.review(answer, item, selected)
+                    }
+                } else AnswerCard(answer)
             }
             item {
                 when {
@@ -88,7 +108,13 @@ internal fun ChatScreen(chat: ChatViewModel, onSettings: () -> Unit) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(8.dp))
-                            Text(if (chat.partial == null) "正在查询账本…" else "正在解读统计…", color = C.ink2)
+                            Text(when {
+                                chat.partial == null && model != null -> "正在分析问题…"
+                                chat.partial == null -> "正在查询账本…"
+                                chat.partial?.searching == true -> "正在补查相关商户和分类…"
+                                chat.partial?.pendingReviews?.isNotEmpty() == true -> "正在整理待核对的账单…"
+                                else -> "正在解读统计…"
+                            }, color = C.ink2)
                         }
                     }
                     chat.error.isNotBlank() -> {
@@ -138,7 +164,7 @@ internal fun ChatScreen(chat: ChatViewModel, onSettings: () -> Unit) {
     if (consent && model != null) AlertDialog(
         onDismissRequest = { consent = false },
         title = { Text("使用${model.supplierTitle}分析？") },
-        text = { Text("本次使用期间，提问、上轮查询条件和统计汇总会发给${model.supplierTitle}，可能产生费用。原始流水留在手机。\n\n也可以只在本机查询常见问题。") },
+        text = { Text("本次使用期间，提问、上轮查询条件和统计汇总会发给${model.supplierTitle}，查不到时可继续补查，每次提问最多请求四次，可能产生费用。原始流水留在手机。\n\n也可以只在本机查询常见问题。") },
         confirmButton = {
             TextButton(onClick = { consent = false; chat.authorized = model; chat.send(model) }) { Text("同意并发送") }
         },
@@ -169,7 +195,7 @@ private fun Welcome(online: Boolean, onSelect: (String) -> Unit) {
         Text("今天想了解什么？", fontWeight = FontWeight.Medium, fontSize = 22.sp)
         Text(if (online) "问金额、看明细，也可以接着追问" else "试试本地查账，配置模型后可以自由提问", fontSize = 13.sp, color = C.ink2)
         Spacer(Modifier.height(24.dp))
-        val icons = listOf(Icons.Rounded.ShoppingBasket, Icons.Rounded.DonutLarge, Icons.AutoMirrored.Rounded.TrendingUp, Icons.Rounded.Leaderboard)
+        val icons = listOf(Icons.Rounded.ShoppingBasket, Icons.Rounded.DonutLarge, Icons.AutoMirrored.Rounded.TrendingUp, Icons.Rounded.Leaderboard, Icons.Rounded.Subway)
         LedgerAgent.suggestions.forEachIndexed { i, text ->
             Row(Modifier.fillMaxWidth().padding(vertical = 5.dp).background(C.surface, RoundedCornerShape(16.dp))
                 .clickable { onSelect(text) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {

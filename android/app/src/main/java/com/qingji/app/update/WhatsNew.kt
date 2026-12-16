@@ -6,9 +6,9 @@ import com.qingji.app.BuildConfig
 internal object WhatsNew {
     const val version = "1.3.0"
     val highlights = listOf(
-        "底部新增「AI 助手」，可以问买菜、加油花了多少，也能接着问上个月的情况。",
-        "点统计结果查看明细。用途不确定的账单单独列出，勾选后可以试算。",
-        "支持语音输入，转成文字后可编辑再发送。在设置中可分别选择对话和语音模型。"
+        "底部新增「AI 助手」，可以打字或语音查账，接着问上个月、最贵的几笔，也可以排除指定支出再统计。",
+        "遇到用途不明确的账单，可以在对话里逐笔核对、确认计入或不计入。只影响本次统计，不改原账单。",
+        "支持 DeepSeek、百炼、OpenAI 和 a6api 中转。对话、语音和截图模型可分别选择，思考模式按模型配置。"
     )
 
     fun shouldShow(context: Context, lastShown: Int): Boolean =

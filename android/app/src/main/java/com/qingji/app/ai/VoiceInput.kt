@@ -99,8 +99,8 @@ internal object VoiceInput {
                 200 -> Unit
                 else -> throw AssistantError("百炼转写失败，请检查模型权限和业务空间配置。")
             }
-            val text = conn.inputStream.bufferedReader().use { LedgerClient.read(it, false, false) {} }
-            if (text == "[EMPTY]") throw AssistantError("没听清，请再说一次。")
+            val text = conn.inputStream.bufferedReader().use { LedgerClient.read(it, false) {}.text }
+            if (text.isBlank() || text == "[EMPTY]") throw AssistantError("没听清，请再说一次。")
             text
         }
     }
