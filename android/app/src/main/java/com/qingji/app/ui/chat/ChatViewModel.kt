@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.qingji.app.App
 import com.qingji.app.ai.Answer
 import com.qingji.app.ai.AssistantError
+import com.qingji.app.ai.Breakdown
 import com.qingji.app.ai.LedgerAgent
 import com.qingji.app.ai.LedgerClient
 import com.qingji.app.ai.LedgerQuery
@@ -37,13 +38,21 @@ internal class ChatViewModel : ViewModel() {
     private var job: Job? = null
     private val ledger = LedgerQuery { from, to -> App.repo.range(from, to).first() }
 
+    fun review(answer: Answer, item: Breakdown, selected: Set<Long>) {
+        // 防止连点，或把已打开的明细弹层提交到另一轮对话。保留输入框里的草稿。
+        if (pending.isNotEmpty() || turns.lastOrNull() !== answer) return
+        val result = answer.review(item, selected) ?: return
+        turns = turns.takeLast(19) + result
+        error = ""
+    }
+
     fun send(model: VisionModel?) {
         val question = draft.trim()
         if (pending.isNotEmpty() || question.isEmpty()) return
         val client = model?.let {
             val key = App.prefs.apiKey(it)
             if (key.isBlank() || authorized != it) return
-            LedgerClient(it, key)
+            LedgerClient(it, key, App.prefs.chatEffort(it))
         }
         val agent = LedgerAgent(ledger, if (client == null) null else client::complete)
         draft = ""
@@ -55,7 +64,9 @@ internal class ChatViewModel : ViewModel() {
             try {
                 val result = withContext(Dispatchers.Default) {
                     agent.ask(question, last, LocalDate.now()) { progress ->
-                        active.launch { partial = progress }
+                        active.launch {
+                            if (job == active.coroutineContext[Job] && pending.isNotEmpty()) partial = progress
+                        }
                     }
                 }
                 turns = turns.takeLast(19) + result

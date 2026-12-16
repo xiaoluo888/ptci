@@ -141,6 +141,32 @@ sealed class VisionModel {
             }
     }
 
+    /** 仅对话可选，独立于与 iOS 同步的截图识别清单。 */
+    data class Gpt(override val modelId: String, override val title: String) : VisionModel() {
+        override val supplierKey = "openai"
+        override val supplierTitle = "OpenAI"
+        override val key = "$supplierKey:$modelId"
+        override val endpoint = "https://api.openai.com/v1/chat/completions"
+        override val streaming = true
+    }
+
+    /** 仅供对话的第三方中转，凭据与 OpenAI 官方服务独立。 */
+    object A6Api : VisionModel() {
+        const val BASE_URL = "https://a6api666.top/v1"
+        override val supplierKey = "a6api"
+        override val supplierTitle = "a6api（中转）"
+        override val modelId = "gpt-6.2-sol"
+        override val key = "$supplierKey:$modelId"
+        override val title = modelId
+        override val endpoint = CustomProvider.endpointOf(BASE_URL)
+        override val thinking = true
+
+        // 旧版用户可能已手动添加同一配置。只复用完全匹配的那一条，不复制或迁移 Key。
+        fun existing(providers: List<CustomProvider>): CustomProvider? = providers.singleOrNull {
+            it.name.equals(supplierKey, ignoreCase = true) && it.endpoint == endpoint && it.model == modelId
+        }
+    }
+
     data class Custom(val provider: CustomProvider) : VisionModel() {
         override val key: String get() = "$CUSTOM_PREFIX${provider.id}"
         override val title: String get() = provider.model
@@ -155,6 +181,14 @@ sealed class VisionModel {
 
     companion object {
         val default: VisionModel = Builtin(BuiltinModel.default)
+
+        val gptModels = listOf(
+            Gpt("gpt-5.4-mini", "GPT-5.4 mini"),
+            Gpt("gpt-5.4", "GPT-5.4")
+        )
+
+        fun chatOf(key: String?, customs: List<CustomProvider> = emptyList()): VisionModel? =
+            if (key == A6Api.key) A6Api else gptModels.firstOrNull { it.key == key } ?: of(key, customs)
 
         fun of(key: String?, customs: List<CustomProvider> = emptyList()): VisionModel? {
             val selected = key?.trim() ?: return default

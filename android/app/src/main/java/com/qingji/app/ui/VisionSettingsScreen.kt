@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qingji.app.App
+import com.qingji.app.ai.ChatEffort
 import com.qingji.app.ai.VoiceInput
 import com.qingji.app.ai.RealtimeVoice
 import com.qingji.app.recognize.BuiltinModel
@@ -59,7 +60,8 @@ private data class SupplierOption(
     val key: String,
     val title: String,
     val models: List<VisionModel>,
-    val custom: CustomProvider?
+    val custom: CustomProvider?,
+    val presetUrl: String? = null
 )
 
 @Composable
@@ -75,7 +77,13 @@ internal fun VisionSettingsScreen(chat: Boolean = false, onClose: () -> Unit) {
     var editing by remember { mutableStateOf<CustomProvider?>(null) }
     var deleting by remember { mutableStateOf<CustomProvider?>(null) }
 
-    val suppliers = remember(customs) {
+    val effortEdits = remember { mutableStateMapOf<String, ChatEffort>() }
+    val relay = VisionModel.A6Api
+    val savedRelay = remember { chat && (initial == relay || prefs.hasKey(relay)) }
+    val existingRelay = remember(customs, chat) {
+        if (chat && !savedRelay) relay.existing(customs) else null
+    }
+    val suppliers = remember(customs, chat, existingRelay) {
         buildList {
             VisionProvider.entries.forEach { p ->
                 add(
@@ -87,13 +95,24 @@ internal fun VisionSettingsScreen(chat: Boolean = false, onClose: () -> Unit) {
                     )
                 )
             }
+            if (chat) {
+                val gpt = VisionModel.gptModels.first()
+                add(SupplierOption(gpt.supplierKey, gpt.supplierTitle, VisionModel.gptModels, null))
+                val target = existingRelay?.let { VisionModel.Custom(it) } ?: relay
+                add(SupplierOption(target.supplierKey, relay.supplierTitle, listOf(target), existingRelay, relay.BASE_URL))
+            }
             customs.forEach { c ->
+                if (c == existingRelay) return@forEach
                 val target = VisionModel.Custom(c)
                 add(SupplierOption(target.supplierKey, c.name, listOf(target), c))
             }
         }
     }
     val model = selection
+    val efforts = if (chat && model != null) ChatEffort.options(model) else emptyList()
+    val effort = if (model == null || efforts.isEmpty()) null else {
+        effortEdits[model.supplierKey]?.takeIf { it in efforts } ?: prefs.chatEffort(model)
+    }
     val supplier = suppliers.firstOrNull { it.key == model?.supplierKey }
     // 内置的强制思考模型要用户确认一次才允许保存；自定义的思考由服务端决定，不用管
     val needsThinking = model is VisionModel.Builtin && model.thinking
@@ -123,7 +142,7 @@ internal fun VisionSettingsScreen(chat: Boolean = false, onClose: () -> Unit) {
             )
             TextButton(
                 onClick = {
-                    prefs.saveVisionSettings(customs, model, keyEdits, chat, workspace.trim(), realtime)
+                    prefs.saveVisionSettings(customs, model, keyEdits, chat, workspace.trim(), realtime, effort)
                     onClose()
                 },
                 enabled = !needsThinking || thinkingAllowed,
@@ -144,6 +163,20 @@ internal fun VisionSettingsScreen(chat: Boolean = false, onClose: () -> Unit) {
                     VisionChoiceRow("模型", supplier.models, model, { it.title }) {
                         selection = it
                     }
+                    if (efforts.size > 1) {
+                        SettingsDivider()
+                        VisionChoiceRow("思考模式", efforts, effort, { it.title }) {
+                            effortEdits[supplier.key] = it
+                        }
+                        Text("快速回答会关闭思考。开启后可能需要更多时间和费用。",
+                            fontSize = 12.sp, color = C.ink2, modifier = Modifier.padding(bottom = 8.dp))
+                    } else if (supplier.presetUrl != null) {
+                        Text("第三方中转 · ${supplier.presetUrl}\n思考模式由中转站决定。请使用该站的 API Key。",
+                            fontSize = 12.sp, color = C.ink2, lineHeight = 18.sp,
+                            modifier = Modifier.padding(bottom = 8.dp))
+                    } else if (chat && supplier.custom != null) {
+                        Text("思考模式由自定义服务端决定。", fontSize = 12.sp, color = C.ink2)
+                    }
                 }
                 SettingsDivider()
                 Row(
@@ -154,6 +187,14 @@ internal fun VisionSettingsScreen(chat: Boolean = false, onClose: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("添加自定义供应商", fontSize = 14.sp, color = C.accent)
+                }
+            }
+
+            if (chat && supplier != null && model != null) {
+                SectionTitle("${supplier.title} API Key")
+                SettingsCard {
+                    val label = if (supplier.presetUrl == null) "对话 API Key" else "中转站 API Key"
+                    ProviderKey(supplier.key, keyEdits, prefs.hasKey(model), label)
                 }
             }
 
@@ -204,9 +245,11 @@ internal fun VisionSettingsScreen(chat: Boolean = false, onClose: () -> Unit) {
                 }
             }
 
-            SectionTitle("${supplier.title} API Key")
-            SettingsCard {
-                ProviderKey(supplier.key, keyEdits, prefs.hasKey(model), "API Key")
+            if (!chat) {
+                SectionTitle("${supplier.title} API Key")
+                SettingsCard {
+                    ProviderKey(supplier.key, keyEdits, prefs.hasKey(model), "API Key")
+                }
             }
 
             if (needsThinking) {
@@ -220,7 +263,7 @@ internal fun VisionSettingsScreen(chat: Boolean = false, onClose: () -> Unit) {
 
             Text(
                 if (chat) {
-                    "文字对话默认使用 DeepSeek，可选择支持工具调用的模型。提问和统计汇总会发送给${supplier.custom?.baseUrl ?: supplier.title}。同一服务商共用 Key，切换对话模型不会改变截图模型。"
+                    "文字对话默认使用 DeepSeek，可选择支持工具调用的模型。提问和统计汇总会发送给${supplier.presetUrl ?: supplier.custom?.baseUrl ?: supplier.title}。同一服务商共用 Key，切换对话模型不会改变截图模型。"
                 } else if (supplier.custom != null) {
                     "Key 只保存在本机。识别时，付款截图会发到${supplier.custom.baseUrl}。\n" +
                         "自定义供应商只发 OpenAI 公共字段，不带任何厂商私有参数，思考由模型自己在服务端决定。"

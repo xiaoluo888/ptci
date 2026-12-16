@@ -36,7 +36,7 @@ internal object ModelHttp {
 
     fun request(model: VisionModel, key: String): HttpURLConnection {
         val conn = URL(model.endpoint).openConnection() as HttpURLConnection
-        if (model is VisionModel.Custom) conn.instanceFollowRedirects = false
+        if (model is VisionModel.Custom || model == VisionModel.A6Api) conn.instanceFollowRedirects = false
         conn.requestMethod = "POST"
         conn.doOutput = true
         conn.connectTimeout = 15_000
@@ -44,7 +44,7 @@ internal object ModelHttp {
         // 偶尔能拖到 60 秒以上。给 30 秒会把这种抖动直接判成「连不上」，
         // 白等一场还拿不到结果，所以一律给足 90 秒。
         conn.readTimeout = when {
-            model is VisionModel.Custom -> 90_000
+            model is VisionModel.Custom || model == VisionModel.A6Api -> 90_000
             model.thinking -> 60_000
             else -> 30_000
         }
