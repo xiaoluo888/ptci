@@ -61,6 +61,8 @@ import kotlinx.coroutines.withContext
 fun SettingsScreen(
     perms: PermState,
     onManageApps: () -> Unit,
+    onConfigureChat: () -> Unit,
+    onClearChat: () -> Unit,
     onConfigureVision: () -> Unit,
     onCheckUpdate: (() -> Unit)? = null,
     onShowWhatsNew: () -> Unit
@@ -242,6 +244,11 @@ fun SettingsScreen(
             }
         }
 
+        SectionTitle("AI 助手")
+        SettingsCard {
+            LinkRow("对话与语音模型", App.prefs.chatModel?.title ?: "选择模型", onConfigureChat)
+        }
+
         SectionTitle("关于")
         SettingsCard {
             LinkRow("本次更新", "轻记 ${BuildConfig.VERSION_NAME}", onShowWhatsNew)
@@ -251,7 +258,7 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "账目只存在这台手机上。用截图识别时，图片会发给你选择的模型服务商，轻记不会另存一份。",
+                "账本存放在本机。截图识别会发送图片，语音输入会发送录音给百炼，AI 对话会发送问题、上轮查询条件和统计汇总给所选模型。",
                 fontSize = 11.5.sp,
                 color = C.ink3,
                 lineHeight = 18.sp
@@ -265,6 +272,7 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmClear = false
+                    onClearChat()
                     scope.launch { App.repo.clear() }
                 }) { Text("清空", color = C.warn) }
             },

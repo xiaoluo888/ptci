@@ -40,7 +40,7 @@ import com.qingji.app.util.TimeUtil
 import java.time.format.DateTimeFormatter
 
 @Composable
-fun StatsScreen() {
+fun StatsScreen(onAnalyze: () -> Unit) {
     val day = rememberLedgerDay()
     val period = remember(day) { StatsPeriod(TimeUtil.dateOf(day)) }
     val loaded by produceState<List<Tx>?>(initialValue = null, period) {
@@ -64,7 +64,10 @@ fun StatsScreen() {
             .padding(bottom = 28.dp)
     ) {
         Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp)) {
-            Text("统计", fontSize = 22.sp, fontWeight = FontWeight.Medium, color = C.ink)
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text("统计", fontSize = 22.sp, fontWeight = FontWeight.Medium, color = C.ink, modifier = Modifier.weight(1f))
+                androidx.compose.material3.TextButton(onClick = onAnalyze) { Text("AI 分析") }
+            }
             Spacer(Modifier.height(4.dp))
             Text(
                 when {
