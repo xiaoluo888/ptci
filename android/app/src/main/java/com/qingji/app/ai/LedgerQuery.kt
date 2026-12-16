@@ -92,7 +92,7 @@ internal object Topics {
 
     private fun Tx.matchesFilter(text: String): Boolean {
         val key = if (text in terms.getValue("车险")) "车险" else text
-        return matches(key) || category == key || terms[key]?.any { matches(it) } == true
+        return hasTag(key) || matches(key) || category == key || terms[key]?.any { matches(it) } == true
     }
 
     fun select(
@@ -111,7 +111,7 @@ internal object Topics {
                 continue
             }
             when {
-                topic.isEmpty() -> matches.add(tx)
+                topic.isEmpty() || tx.hasTag(topic) -> matches.add(tx)
                 topic in CategoryRules.categories(query.income) -> if (tx.category == topic) matches.add(tx)
                 topic == "地铁" && !Transit.possible(tx) -> continue
                 topic == "加油" && nonFuel.any { tx.matches(it) } -> {

@@ -21,6 +21,34 @@ class RelatedSearchTest {
     )
     private val question = "这个月坐地铁花了多少钱"
 
+    @Test fun `新对话按账单标签识别 跨月查询不用重问 同商户未选中记录仍待确认`() = runBlocking {
+        val first = rows.first().withTag("地铁")
+        val second = first.copy(id = 20, assistantTags = "")
+        val ledger = LedgerQuery { _, _ -> listOf(first, second) }
+        val agent = LedgerAgent(ledger, null)
+        val answer = agent.ask(question, null, today) {}
+        assertEquals(325L, answer.results.single().current.total)
+        assertEquals(listOf(second), answer.pendingReviews.single().uncertain)
+        val excluded = ledger.execute(answer.query.copy(exclude = listOf("地铁"))).single().current
+        assertEquals(listOf(first), excluded.excluded)
+        val next = LedgerAgent(LedgerQuery { _, _ -> listOf(first) }, null)
+            .ask("上个月地铁花了多少", null, today) {}
+        assertTrue(next.pendingReviews.isEmpty())
+        assertEquals(325L, next.results.single().current.total)
+        val removed = first.copy(assistantTags = "")
+        assertTrue(LedgerAgent(LedgerQuery { _, _ -> listOf(removed) }, null)
+            .ask(question, null, today) {}.canConfirm)
+    }
+
+    @Test fun `补查得到的自定义标签可直接命中 只传汇总不传个人标签`() = runBlocking {
+        val tagged = Tx(12, 1280, merchant = "商户甲").withTag("通勤").withTag("个人标签")
+        val ledger = LedgerQuery { _, _ -> listOf(tagged) }
+        val query = Query(Period.month(today), listOf("通勤"))
+        val results = ledger.execute(query)
+        assertEquals(1280L, results.single().current.total)
+        assertFalse(LedgerTool.aggregate(results, today, query).toString().contains("个人标签"))
+    }
+
     @Test fun `公共交通卡只列候选 确认两笔后才合计且不重复入账`() = runBlocking {
         val agent = LedgerAgent(LedgerQuery { _, _ -> rows }, null)
         val answer = agent.ask(question, null, today) {}

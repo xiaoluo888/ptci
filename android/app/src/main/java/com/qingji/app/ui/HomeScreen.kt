@@ -380,6 +380,10 @@ private fun TxRow(tx: Tx, onClick: () -> Unit) {
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(2.dp))
+            if (tx.assistantTags.isNotEmpty() || tx.merchantTags.isNotEmpty()) {
+                Text(tx.tags().joinToString("  ") { "#$it" }, fontSize = 12.sp, color = C.accent,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             val detail = if (tx.merchant.isBlank()) tx.source else "${tx.category} · ${tx.source}"
             Text(
                 if (tx.fingerprint.isNotEmpty() && Dedup.isDateOnly(tx.fingerprint)) detail
