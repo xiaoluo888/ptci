@@ -2,6 +2,7 @@ package com.qingji.app.ui.chat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -27,8 +28,10 @@ import com.qingji.app.util.TimeUtil
 private fun Period.label() = if (start == end) "$start" else "$start 至 $end"
 private fun money(cents: Long) = "${Fmt.money(cents)} 元"
 
+private typealias Review = (Breakdown, Set<Long>, Boolean) -> Unit
+
 @Composable
-internal fun AnswerCard(answer: Answer, onReview: ((Breakdown, Set<Long>) -> Unit)? = null) {
+internal fun AnswerCard(answer: Answer, onReview: Review? = null) {
     var details by remember(answer) { mutableStateOf<Pair<Breakdown, Boolean>?>(null) }
     val query = answer.query
     val filtered = query.exclude.isNotEmpty() || query.excludeCents > 0
@@ -106,16 +109,17 @@ internal fun AnswerCard(answer: Answer, onReview: ((Breakdown, Set<Long>) -> Uni
             Text("$period${item.uncertain.size} 笔共 ${money(item.possible)}，算作${item.topic}吗？",
                 fontWeight = FontWeight.Medium, fontSize = 15.sp, color = C.ink)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("只影响本次统计", fontSize = 12.sp, color = C.ink2, modifier = Modifier.weight(1f))
+                Text("默认只记住所选账单", fontSize = 12.sp, color = C.ink2, modifier = Modifier.weight(1f))
                 TextButton(onClick = { details = item to true }) { Text("逐笔核对 ›") }
             }
+            val includeMerchant = merchantOption(item, item.uncertain)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(onClick = { onReview(item, emptySet()) }, modifier = Modifier.weight(1f)) {
+                OutlinedButton(onClick = { onReview(item, emptySet(), false) }, modifier = Modifier.weight(1f)) {
                     Text("不计入")
                 }
-                Button(onClick = { onReview(item, item.uncertain.map { it.id }.toSet()) },
+                Button(onClick = { onReview(item, item.uncertain.map { it.id }.toSet(), includeMerchant) },
                     modifier = Modifier.weight(1.65f)) {
-                    Text("确认计入 ${item.uncertain.size} 笔")
+                    Text(if (includeMerchant) "确认并应用规则" else "确认计入 ${item.uncertain.size} 笔")
                 }
             }
         }
@@ -161,11 +165,37 @@ private fun AmountRow(item: Breakdown, filtered: Boolean, actionable: Boolean, s
     }
 }
 
+/** 换一批账单或更换商户时重新征求同意，不能默认扩大到未勾选的同商户记录。 */
+@Composable
+private fun merchantOption(item: Breakdown, selected: List<Tx>): Boolean {
+    if (selected.isEmpty()) return false
+    val merchant = selected.map { it.ruleMerchant() }.distinct().singleOrNull()
+    if (merchant == null) {
+        if (selected.size > 1) Text("逐笔核对时，可为单个商户设置标签规则。", color = C.ink2, fontSize = 12.sp)
+        return false
+    }
+    if (item.uncertain.count { it.ruleMerchant() == merchant } != selected.size) {
+        Text("选中该商户的全部候选后，可同时设置商户规则。", color = C.ink2, fontSize = 12.sp)
+        return false
+    }
+    var checked by remember(item, merchant) { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().toggleable(value = checked, onValueChange = { checked = it }).heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked, onCheckedChange = null, modifier = Modifier.padding(end = 10.dp))
+        Column(Modifier.weight(1f)) {
+            Text("同商户历史和未来支出也打标签", fontSize = 13.sp, color = C.ink)
+            Text("「$merchant」全部支出 → ${item.topic}", fontSize = 12.sp, color = C.ink2,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    return checked
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EntrySheet(
     item: Breakdown, uncertain: Boolean, sort: Sort,
-    onReview: ((Breakdown, Set<Long>) -> Unit)?, dismiss: () -> Unit
+    onReview: Review?, dismiss: () -> Unit
 ) {
     val entries = if (uncertain) item.uncertain else item.entries
     val selected = remember(item, uncertain) { mutableStateMapOf<Long, Long>() }
@@ -177,7 +207,7 @@ private fun EntrySheet(
             Text(item.period.label(), fontSize = 12.sp, color = C.ink2)
             if (preview) {
                 Text(if (onReview == null) "勾选后试算，不会改动原账单或回答。"
-                    else "只计入勾选的账单，其余不计入。原账单不会改动。", color = C.ink2, fontSize = 13.sp)
+                    else "默认只给勾选的账单添加「${item.topic}」标签，原分类不变。", color = C.ink2, fontSize = 13.sp)
                 Text(if (sort == Sort.ALL) "含所选 ${selected.size} 笔，共 ${money(item.total + selected.values.sum())}"
                     else "已选 ${selected.size} 笔，确认后重新排名",
                     color = C.accent, fontSize = 16.sp, fontWeight = FontWeight.Medium)
@@ -201,15 +231,20 @@ private fun EntrySheet(
                 }
             }
             if (onReview != null) {
+                val includeMerchant = merchantOption(item, entries.filter { it.id in selected })
                 Button(
                     onClick = {
                         dismiss()
-                        onReview(item, selected.keys.toSet())
+                        onReview(item, selected.keys.toSet(), includeMerchant)
                     },
                     enabled = selected.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
                 ) {
-                    Text(if (selected.isEmpty()) "请先勾选账单" else "确认计入所选 ${selected.size} 笔")
+                    Text(when {
+                        selected.isEmpty() -> "请先勾选账单"
+                        includeMerchant -> "确认并应用商户规则"
+                        else -> "确认计入所选 ${selected.size} 笔"
+                    })
                 }
             }
         }
@@ -222,6 +257,7 @@ private fun Entry(tx: Tx) {
         Column(Modifier.weight(1f)) {
             Text(tx.merchant.ifBlank { tx.category }, fontSize = 14.sp)
             if (tx.note.isNotBlank()) Text(tx.note, fontSize = 12.sp, color = C.ink2)
+            if (tx.assistantTags.isNotEmpty() || tx.merchantTags.isNotEmpty()) Text(tx.tags().joinToString(" · "), color = C.accent, fontSize = 12.sp)
             Text("${TimeUtil.dayKey(tx.ts)} · ${tx.category}", fontSize = 12.sp, color = C.ink3)
         }
         Text(money(tx.amountCents), fontSize = 15.sp, style = tabular)

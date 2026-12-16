@@ -83,6 +83,7 @@ internal fun AddSheet(entry: EntrySheet, onDuplicate: (Tx, Tx) -> Unit, onDismis
         mutableStateOf(seedCents?.let { String.format(java.util.Locale.CHINA, "%.2f", it / 100.0) } ?: "")
     }
     var merchant by remember { mutableStateOf(original?.merchant.orEmpty()) }
+    var tags by remember { mutableStateOf(original?.manualTags().orEmpty()) }
     var income by remember { mutableStateOf(original?.income ?: false) }
     var category by remember {
         mutableStateOf(original?.category ?: if (income) "其他" else "餐饮")
@@ -247,6 +248,22 @@ internal fun AddSheet(entry: EntrySheet, onDuplicate: (Tx, Tx) -> Unit, onDismis
                 }
             }
 
+            if (entry is EntrySheet.Edit && !income && entry.original.merchantTags.isNotEmpty()) {
+                Text("商户标签 · " + entry.original.merchantTags.replace("\n", "、") + "（在设置里管理）",
+                    fontSize = 12.sp, color = C.ink2, modifier = Modifier.padding(top = 8.dp))
+            }
+            if (entry is EntrySheet.Edit && tags.isNotEmpty() && !income) {
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("查账标签", fontSize = 13.sp, color = C.ink2)
+                    tags.forEach { tag ->
+                        TextButton(onClick = { tags = tags - tag }, enabled = !saving) {
+                            Text("$tag  ×", color = C.accent, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
             Spacer(Modifier.height(22.dp))
 
             Box(
@@ -264,6 +281,7 @@ internal fun AddSheet(entry: EntrySheet, onDuplicate: (Tx, Tx) -> Unit, onDismis
                                 amountCents = cents,
                                 income = income,
                                 merchant = merchant.trim(),
+                                assistantTags = if (income || entry !is EntrySheet.Edit) "" else tags.joinToString("\n"),
                                 category = category,
                                 ts = TimeUtil.withDate(dateTs, original?.ts ?: System.currentTimeMillis())
                             )
